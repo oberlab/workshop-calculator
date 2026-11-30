@@ -125,7 +125,7 @@ PROJECT_LIST = ProjectList(
 
 
 def project_item(item_id, day, girls=None, boys=None, musterstadt=None, beispieldorf=(None, None)):
-    cells = {"P1": ("date", day.isoformat()), "P7": ("text", "intern")}
+    cells = {"P7": ("text", "intern")} | ({"P1": ("date", day.isoformat())} if day else {})
     for cid, value in (
         ("P2", girls),
         ("P3", boys),
@@ -336,6 +336,7 @@ def test_project_list_with_origins(db, with_project, cutoff):
                 project_item("J3", week[2]),  # past, nothing recorded
                 project_item("J4", future),
                 project_item("J5", cutoff, girls=1, boys=1),  # in the baseline
+                project_item("J6", None),  # an empty row
             ],
         ),
         with_project,
@@ -357,9 +358,10 @@ def test_project_list_with_origins(db, with_project, cutoff):
     assert j1.source_data["defaults"]["context"] == "Projekt A"
     assert j1.source_data["recorded"]["Herkunft Beispieldorf"] == "4"
     assert termine["J3"].stage == GEPLANT and termine["J4"].stage == GEPLANT
-    assert "J5" not in termine
+    assert "J5" not in termine and "J6" not in termine
+    assert report.skipped[transfer.SKIP_EMPTY_ROW] == ["Projekt-A-Liste J6 (ohne Datum, Projekt-A-Treff)"]
 
-    assert report.read == {"Einsatztracking-Liste": 1, "Projekt-A-Liste": 5}
+    assert report.read == {"Einsatztracking-Liste": 1, "Projekt-A-Liste": 6}
     assert len(report.origin_mismatches) == 1 and "J2" in report.origin_mismatches[0]
     assert len(report.possible_duplicates) == 1
     assert "R1" in report.possible_duplicates[0] and "J1" in report.possible_duplicates[0]

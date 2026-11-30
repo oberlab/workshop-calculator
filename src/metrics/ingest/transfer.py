@@ -70,6 +70,7 @@ SKIP_DONE = "bereits übernommen"
 SKIP_BASELINE = "durchgeführt, im Basisbestand (Datum bis Stichtag)"
 SKIP_BEFORE = "nicht durchgeführt, Datum bis Stichtag"
 SKIP_HELD_NO_DATE = "durchgeführt, aber ohne Datum"
+SKIP_EMPTY_ROW = "Projektliste: Zeile ohne Datum (leer)"
 SKIP_UNKNOWN_STATUS = "unbekannter Status (in [slack.stages] zuordnen)"
 SKIP_UNREADABLE = "unlesbarer Wert"
 COUNTED_ONLY = (SKIP_DONE, SKIP_BASELINE)
@@ -314,6 +315,10 @@ def _read_item(
     )
 
 
+def _has_status(spec: ListSpec) -> bool:
+    return "status" in spec.columns or "status" in spec.defaults
+
+
 def _stage(spec: ListSpec, item: _Item, stages: dict[str, str], today: date) -> str | None:
     """The stage of an item, or None for a status nobody has mapped.
 
@@ -321,7 +326,7 @@ def _stage(spec: ListSpec, item: _Item, stages: dict[str, str], today: date) -> 
     held when its date has passed and participants are recorded, otherwise it stays Geplant
     (with a past date it gets the critical hint, and a person decides).
     """
-    if "status" in spec.columns or "status" in spec.defaults:
+    if _has_status(spec):
         return stages.get(item.status) if item.status else GEPLANT
     record = item.record
     recorded_participants = record.participants_total is not None or bool(item.origins)
@@ -399,6 +404,10 @@ def transfer(
                 continue
             record = item.record
             label = f"{label} ({record.date or 'ohne Datum'}, {record.course_name or record.context or '-'})"
+            if record.date is None and not _has_status(spec):
+                # A project List row is one session; without a date it is an empty row (Alex, 2026-11-30).
+                report.skipped[SKIP_EMPTY_ROW].append(label)
+                continue
             stage = _stage(spec, item, stages, today)
             if record.date is not None and record.date <= cutoff:
                 report.skipped[SKIP_BASELINE if stage == DURCHGEFUEHRT else SKIP_BEFORE].append(label)
