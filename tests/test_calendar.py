@@ -23,6 +23,9 @@ from metrics.planning import caldav, workflow
 from metrics.planning.caldav import Attendee, Event
 from tests.test_workflow import NEXT_WEEK, TODAY, World
 
+# The tests plan their Termine relative to the fixed TODAY, so the jobs run on that day too.
+NOW = dt.datetime.combine(TODAY, dt.time(8), tzinfo=dt.UTC)
+
 ORGANIZER = "planung@example.org"
 
 
@@ -363,7 +366,7 @@ def test_course_page_enters_and_updates_the_calendar(world, fake, monkeypatch):
     page = client.get(f"/planung/{t.course_id}").text
     assert "Kalender aktualisieren" in page and "<del>Turnhalle</del>" in page
     # The next check run puts the place back itself.
-    assert scheduler.check_calendar(dt.datetime.now(dt.UTC)).startswith(
+    assert scheduler.check_calendar(NOW).startswith(
         "1 events checked: 0 missing, 1 outdated, 0 with new responses; "
         f"0 future events without a Termin; pushed 1: Termin {t.id}"
     )
@@ -414,13 +417,13 @@ def test_calendar_job_pushes_what_failed_while_the_calendar_was_down(world, fake
         )
         assert response.status_code == 303
         # The job fails while the calendar is down, and says so in job_runs.
-        assert scheduler.run_job(scheduler.JOBS[-1], dt.datetime.now(dt.UTC)) is False
+        assert scheduler.run_job(scheduler.JOBS[-1], NOW) is False
     db.expire_all()
     assert {db.get(type(t), i).calendar_state for i in (t.id, cancelled.id)} == {CAL_OUTDATED}
     assert _outbox(fake) == []
 
     # Back: one run pushes both, once each.
-    assert scheduler.run_job(scheduler.JOBS[-1], dt.datetime.now(dt.UTC)) is True
+    assert scheduler.run_job(scheduler.JOBS[-1], NOW) is True
     message = db.scalars(
         sa.select(JobRun.message).where(JobRun.job == "calendar").order_by(JobRun.id.desc())
     ).first()
@@ -437,7 +440,7 @@ def test_calendar_job_pushes_what_failed_while_the_calendar_was_down(world, fake
     assert db.get(type(never), never.id).calendar_uid is None
     assert fake.event("extern-1").summary == "Laser" and fake.deletes == 0
     # Nothing left to push: the next run sends nothing.
-    scheduler.run_job(scheduler.JOBS[-1], dt.datetime.now(dt.UTC))
+    scheduler.run_job(scheduler.JOBS[-1], NOW)
     assert _outbox(fake) == []
 
 
@@ -449,6 +452,7 @@ def test_calendar_job_without_a_calendar(db):
 def test_pruefen_lists_events_without_termin(world, fake, monkeypatch):
     from tests.test_lists import _admin
 
+    monkeypatch.setattr("metrics.web.pruefen.today", lambda: TODAY)
     db = world.db
     foreign = Event(
         "extern-1",
