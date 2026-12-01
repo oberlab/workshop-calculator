@@ -9,6 +9,12 @@
 <span class="status-tag status-{{ classes.get(status, 'merged') }}">{{ names.get(status, status) }}</span>
 {%- endmacro %}
 
+{# A format's category as a tag in the colour its charts give it (WM-162); the text stays the text colour.
+   slot: the index from Theme.chart_color_slots (none: neutral). #}
+{% macro category_tag(category, slot=none) -%}
+<span class="category-tag{{ ' chart-color-' ~ slot if slot is not none }}">{{ category }}</span>
+{%- endmacro %}
+
 {# The input fields of a list entry. fields: lists.Field items; values and errors by field name;
    prefix: put before every input name (the picker uses "neu-<feld>-" so its fields never mix with
    the surrounding form); new: a proposal, which marks the required fields. The checkboxes come last,

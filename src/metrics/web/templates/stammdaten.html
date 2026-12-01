@@ -33,11 +33,12 @@
   <section class="panel list-pane" aria-labelledby="liste-titel">
     <h2 id="liste-titel">{{ entries|length }} {{ "Eintrag" if entries|length == 1 else "Einträge" }}</h2>
     {% if entries %}
-    {% set head = ["Name", "Status", "Angaben", "Termine" if kind.slug in ("personen", "material") else "Kurse"] %}
+    {% set head = ["Name"] + (["Kategorie"] if kind.slug == "formate" else []) + ["Status", "Angaben", "Termine" if kind.slug in ("personen", "material") else "Kurse"] %}
     {% macro row(e) %}
       {% set u = usage.get(e.id) %}
       <tr>
         <td><a href="/stammdaten/{{ kind.slug }}?id={{ e.id }}{{ filter_query }}#eintrag"{% if detail and detail.entry.id == e.id %} aria-current="true"{% endif %}>{{ labels[e.id] }}</a></td>
+        {% if kind.slug == "formate" %}<td>{% if e.category %}{{ lists.category_tag(e.category, category_colors.get(e.category)) }}{% endif %}</td>{% endif %}
         <td>{{ lists.status_tag(e.status) }}</td>
         <td>
           {% if describe[e.id] %}<span class="muted">{{ describe[e.id] }}</span>{% endif %}

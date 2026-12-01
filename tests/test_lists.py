@@ -379,6 +379,23 @@ def test_list_pages_search_filter_and_detail(seeded, monkeypatch):
     assert "Ferienprogramm" in proposed and 'title="1 Kontexte warten auf Bestätigung"' in proposed
 
 
+def test_formate_shows_the_category_as_a_tag_in_its_own_column(seeded, monkeypatch):
+    seeded.add(Format(name="Löten", category="Engineering", duration_hours=2))
+    seeded.add(Format(name="Malen", category="Kunst"))
+    seeded.commit()
+    client = _team(monkeypatch)
+    html = client.get("/stammdaten/formate").text
+    assert '<th scope="col">Kategorie</th>' in html
+    assert ">Löten</a></td>" in html and "Löten (Engineering)" not in html
+    # The example theme colours Engineering second ("#ee6677"); Kunst takes the next free palette colour.
+    assert '<td><span class="category-tag chart-color-1">Engineering</span></td>' in html
+    assert '<span class="category-tag chart-color-3">Kunst</span>' in html
+    # The other lists keep their four columns; the search still finds a format by its category.
+    assert "Kategorie</th>" not in client.get("/stammdaten/orte").text
+    found = client.get("/stammdaten/formate?q=kunst").text
+    assert ">Malen</a>" in found and ">Löten</a>" not in found
+
+
 def test_picker_endpoint(seeded, monkeypatch):
     client = _team(monkeypatch)
     place = _place(seeded, "Makerspace")
