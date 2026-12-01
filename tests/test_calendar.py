@@ -936,7 +936,7 @@ def test_alternative_dates_get_blockers_until_one_date_is_chosen(world, fake, mo
     response = client.post("/planung/neu", data=data, follow_redirects=False)
     assert "2 Alternativdaten als „Geplant“ im Kalender eingetragen." in unquote(response.headers["location"])
     t = db.scalars(sa.select(Appointment)).one()
-    uids = [caldav.alt_uid(t.calendar_uid, d) for d in (first, second)]
+    uids = [caldav.alt_uid(t.calendar_uid, a) for a in t.alternatives]
     for uid, day in zip(uids, (first, second), strict=True):
         event = fake.event(uid)
         assert event.summary.startswith(caldav.ALT_PREFIX) and event.status == "TENTATIVE"
@@ -975,7 +975,7 @@ def test_an_alternative_with_its_own_times_blocks_those_times(world, fake):
     )
     t = workflow.create(db, form, "Kim")
     caldav.push(db, calendar, t, "", "Kim")
-    own_uid, plain_uid = (caldav.alt_uid(t.calendar_uid, d) for d in (own, plain))
+    own_uid, plain_uid = (caldav.alt_uid(t.calendar_uid, a) for a in t.alternatives)
     at = lambda uid: (fake.event(uid).start, fake.event(uid).end)  # noqa: E731
     assert at(own_uid) == (dt.datetime.combine(own, dt.time(14)), dt.datetime.combine(own, dt.time(17)))
     assert at(plain_uid) == (
@@ -1008,8 +1008,48 @@ def test_deleting_a_geplant_termin_cancels_its_alternative_blockers(world, fake)
     later = NEXT_WEEK + dt.timedelta(days=3)
     t = workflow.create(db, world.basics(alt_date=later.isoformat()), "Kim")
     caldav.push(db, calendar, t, "", "Kim")
-    uid = caldav.alt_uid(t.calendar_uid, later)
+    uid = caldav.alt_uid(t.calendar_uid, t.alternatives[0])
     assert fake.event(uid).status == "TENTATIVE"
     caldav.cancel_event(db, calendar, t, "", "Kim")
     assert fake.event(uid).status == "CANCELLED" and fake.event(t.calendar_uid).status == "CANCELLED"
     assert fake.deletes == 0
+
+
+def test_a_same_day_alternative_gets_its_own_blocker_and_old_uids_are_cancelled(world, fake):
+    """WM-139 (Alex, 2026-12-01): an alternative on the Termin's own date at other times blocks those
+    times next to the main blocker, under a UID of its own ("<uid>-alternativ-YYYYMMDD-<id>"). A
+    blocker under the UID of v0.10.0 ("<uid>-alternativ-YYYYMMDD") is cancelled by the check, not
+    deleted, and not written twice. Chosen, the Termin takes the alternative's times."""
+    db = world.db
+    calendar = caldav.get_calendar()
+    day = NEXT_WEEK.isoformat()
+    form = world.basics(alt_date=[day, day], alt_start=["13:00", "15:30"], alt_end=["15:00", "17:00"])
+    t = workflow.create(db, form, "Kim")
+    caldav.push(db, calendar, t, "", "Kim")
+    afternoon, late = t.alternatives
+    uids = [caldav.alt_uid(t.calendar_uid, a) for a in (afternoon, late)]
+    assert uids[0] == f"{t.calendar_uid}-alternativ-{NEXT_WEEK:%Y%m%d}-{afternoon.id}" and len(set(uids)) == 2
+    at = lambda uid: (fake.event(uid).start.time(), fake.event(uid).end.time())  # noqa: E731
+    assert at(t.calendar_uid) == (dt.time(9), dt.time(11, 15))
+    assert [at(uid) for uid in uids] == [(dt.time(13), dt.time(15)), (dt.time(15, 30), dt.time(17))]
+    assert {fake.event(uid).status for uid in uids} == {"TENTATIVE"}
+
+    # A blocker as v0.10.0 wrote it for this date: the check cancels it and keeps the new ones.
+    legacy = caldav.legacy_alt_uid(t.calendar_uid, NEXT_WEEK)
+    calendar.put(replace(fake.event(uids[0]), uid=legacy), create=True)
+    db.commit()
+    before = set(fake.objects)
+    result = caldav.check(db, calendar, TODAY)
+    assert fake.event(legacy).status == "CANCELLED" and set(fake.objects) == before
+    assert any("1 Alternativdaten im Kalender abgesagt." in line for line in result.pushed)
+    assert {fake.event(uid).status for uid in uids} == {"TENTATIVE"} and result.orphans == 0
+    assert caldav.check(db, calendar, TODAY).pushed == []  # nothing more to do
+
+    # Confirmed with the afternoon chosen: same date, its times; the other blocker is cancelled.
+    t = db.get(Appointment, t.id)
+    workflow.confirm(db, t, workflow.choice_value(t.alternatives[0]), "Kim")
+    assert (t.date, t.start_time, t.end_time) == (NEXT_WEEK, dt.time(13), dt.time(15))
+    caldav.push(db, calendar, t, "", "Kim", defer=True)
+    caldav.check(db, calendar, TODAY)
+    assert at(t.calendar_uid) == (dt.time(13), dt.time(15))
+    assert {fake.event(uid).status for uid in uids} == {"CANCELLED"} and fake.deletes == 0

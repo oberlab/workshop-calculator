@@ -50,14 +50,18 @@ MONTHS = [
 ]  # fmt: skip
 # A date as "Di 17.11.2026".
 templates.env.filters["day"] = lambda d: f"{WEEKDAYS[d.weekday()]} {d:%d.%m.%Y}" if d else "–"
+# Without the year, as "Di 17.11." (an alternative under its Termin in the course list, WM-139).
+templates.env.filters["short_day"] = lambda d: f"{WEEKDAYS[d.weekday()]} {d:%d.%m.}" if d else "–"
 
 
-def _alt_day(a, t) -> str:
-    """An alternative date of Termin `t` as "Di 19.01.2027", with its times when they differ (WM-139)."""
+def _alt_day(a, t, always: bool = False) -> str:
+    """An alternative date of Termin `t` as "Di 19.01.2027", with its times when they differ (WM-139)
+    or, with `always`, whenever there are any (the "An welchem Tag?" choice shows every option's)."""
     shown = templates.env.filters["day"](a.date)
-    if not a.own_times(t):
+    start, end = a.times(t)
+    if not (a.own_times(t) or (always and (start or end))):
         return shown
-    start, end = (f"{x:%H:%M}" if x else "?" for x in (a.start_time, a.end_time))
+    start, end = (f"{x:%H:%M}" if x else "?" for x in (start, end))
     return f"{shown}, {start}–{end}"
 
 

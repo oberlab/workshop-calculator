@@ -276,3 +276,56 @@ def test_migration_0021_adds_an_unmarked_makerspace_flag_and_takes_it_back(pg_se
     alembic_downgrade(url, "0020")
     assert "makerspace_calendar" not in columns()
     engine.dispose()
+
+
+def test_migration_0022_gives_alternatives_their_own_key_and_takes_it_back(pg_server):
+    """WM-139: existing alternatives keep their data and get an id, so one date can hold several; the
+    downgrade restores the old key and refuses, naming them, while a Termin has two on one date."""
+    url = pg_server.create_database()
+    alembic_upgrade(url, "0021")
+    engine = sa.create_engine(url)
+    with engine.begin() as conn:
+        course = conn.execute(sa.text("INSERT INTO courses (target_group) VALUES ('Unbekannt') RETURNING id"))
+        termin = conn.execute(
+            sa.text("INSERT INTO appointments (course_id, stage) VALUES (:c, 'Geplant') RETURNING id"),
+            {"c": course.scalar_one()},
+        ).scalar_one()
+        conn.execute(
+            sa.text(
+                "INSERT INTO appointment_alternatives (appointment_id, date, start_time, end_time)"
+                " VALUES (:t, '2027-01-13', NULL, NULL), (:t, '2027-01-12', '13:00', '15:00')"
+            ),
+            {"t": termin},
+        )
+    alembic_upgrade(url, "0022")
+
+    def key() -> list[str]:
+        return sa.inspect(engine).get_pk_constraint("appointment_alternatives")["constrained_columns"]
+
+    assert key() == ["id"]
+    with engine.begin() as conn:
+        rows = conn.execute(
+            sa.text("SELECT id, date, start_time FROM appointment_alternatives ORDER BY id")
+        ).all()
+        assert [(r.id, str(r.date), str(r.start_time)) for r in rows] == [
+            (1, "2027-01-12", "13:00:00"),
+            (2, "2027-01-13", "None"),
+        ]
+        conn.execute(
+            sa.text(
+                "INSERT INTO appointment_alternatives (appointment_id, date, start_time, end_time)"
+                " VALUES (:t, '2027-01-12', '15:30', '17:00')"
+            ),
+            {"t": termin},
+        )
+        assert conn.execute(sa.text("SELECT max(id) FROM appointment_alternatives")).scalar_one() == 3
+    with pytest.raises(RuntimeError, match=f"Termin {termin} am 12.01.2027 \\(2 Alternativen\\)"):
+        alembic_downgrade(url, "0021")
+    assert key() == ["id"]  # nothing changed
+    with engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM appointment_alternatives WHERE id = 3"))
+    alembic_downgrade(url, "0021")
+    assert key() == ["appointment_id", "date"]
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM appointment_alternatives")).scalar_one() == 2
+    engine.dispose()

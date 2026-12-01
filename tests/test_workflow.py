@@ -162,6 +162,61 @@ def test_alternative_dates_have_their_own_times(world):
     } <= rows
 
 
+def test_alternatives_on_the_same_day_at_other_times(world):
+    """WM-139 (Alex, 2026-12-01): an alternative may be on the Termin's own date, or two on one date,
+    if the times differ. Only the Termin's own slot and exact duplicates are dropped; an alternative
+    keeps its id across saves; "Bestätigen" picks one option, not a date."""
+    db = world.db
+    day = NEXT_WEEK.isoformat()
+    values = world.basics(
+        alt_date=[day, day, day, day, day, day],
+        alt_start=["", "09:00", "13:00", "15:30", "13:00", "09:00"],
+        alt_end=["", "11:15", "15:00", "17:00", "15:00", "10:00"],
+    )
+    t = workflow.create(db, values, "Kim")
+    # Dropped: no times (= the Termin's), the Termin's own times, and 13:00-15:00 given twice.
+    assert [(a.date, a.start_time, a.end_time) for a in t.alternatives] == [
+        (NEXT_WEEK, dt.time(9), dt.time(10)),
+        (NEXT_WEEK, dt.time(13), dt.time(15)),
+        (NEXT_WEEK, dt.time(15, 30), dt.time(17)),
+    ]
+    ids = [a.id for a in t.alternatives]
+    # Saved again with one time changed: the rows and their ids stay.
+    workflow.save(db, t, values | {"alt_end": ["", "11:15", "15:00", "17:30", "15:00", "10:00"]}, "Kim")
+    db.flush()
+    assert [a.id for a in t.alternatives] == ids and t.alternatives[2].end_time == dt.time(17, 30)
+    # A plain date is ambiguous here.
+    with pytest.raises(FormError, match="Bitte das Datum wählen"):
+        workflow.confirm(db, t, NEXT_WEEK, "Kim")
+    afternoon = t.alternatives[1]
+    workflow.confirm(db, t, workflow.choice_value(afternoon), "Kim")
+    assert (t.stage, t.date, t.start_time, t.end_time) == (BESTAETIGT, NEXT_WEEK, dt.time(13), dt.time(15))
+    assert str(t.duration_hours) == "2.0"
+    rows = {(h.field, h.old_value, h.new_value) for h in _history(db, t)}
+    on = f"{NEXT_WEEK:%d.%m.%Y}"
+    assert {
+        ("start_time", "09:00", "13:00"),
+        ("end_time", "11:15", "15:00"),
+        ("duration_hours", "2,25", "2"),
+        ("alternatives", f"{on} 09:00–10:00, {on} 09:00–11:15, {on} 15:30–17:30", None),
+    } <= rows
+    assert not [row for row in rows if row[0] == "date" and row[1] == on]  # the date stays
+
+
+def test_confirm_keeps_the_main_slot_and_takes_a_date_only_when_unique(world):
+    db = world.db
+    later = NEXT_WEEK + dt.timedelta(days=7)
+    values = world.basics(
+        alt_date=[NEXT_WEEK.isoformat(), later.isoformat()], alt_start=["14:00", ""], alt_end=["16:00", ""]
+    )
+    t = workflow.create(db, values, "Kim")
+    workflow.confirm(db, t, workflow.MAIN_CHOICE, "Kim")
+    assert (t.date, t.start_time, t.alternatives) == (NEXT_WEEK, dt.time(9), [])
+    t2 = workflow.create(db, values, "Kim")
+    workflow.confirm(db, t2, later, "Kim")  # only one option on that date
+    assert (t2.date, t2.start_time) == (later, dt.time(9))
+
+
 def test_cancel_only_confirmed_with_a_reason_and_delete_only_planned(world):
     db = world.db
     t = workflow.create(db, world.basics(), "Kim")

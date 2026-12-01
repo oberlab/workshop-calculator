@@ -929,16 +929,25 @@ BLOCKED_NOTE = "Als „Geplant“ im Kalender eingetragen (ohne Einladungen)."
 
 # --- Blockers of the alternative dates (WM-136, Alex 2026-12-01) ----------------------------------
 # Each alternative date of a Geplant Termin gets its own blocker at its own times or else the
-# Termin's (WM-139), under a UID
-# derived from the Termin's (no column of its own): "<uid>-alternativ-YYYYMMDD". Saves create and
-# update them; the check cancels the ones no longer wanted (alternative removed, Termin confirmed,
-# cancelled), since only its listing shows which exist. Never deleted, nobody invited.
+# Termin's (WM-139), under a UID derived from the Termin's (no column of its own):
+# "<uid>-alternativ-YYYYMMDD-<id>" with the alternative's id, since several alternatives can share
+# a date (migration 0022). The id stays while the alternative keeps its date (`workflow._keep_ids`),
+# so a time change updates the blocker in place. v0.10.0 wrote "<uid>-alternativ-YYYYMMDD"
+# (`legacy_alt_uid`): the check cancels those like any blocker no longer wanted and enters the new
+# one. Saves create and update them; the check cancels the ones no longer wanted (alternative
+# removed or moved to another date, Termin confirmed, cancelled), since only its listing shows which
+# exist. Never deleted, nobody invited.
 
 ALT_INFIX = "-alternativ-"
 ALT_PREFIX = "Geplant (Alternativdatum): "
 
 
-def alt_uid(uid: str, day: dt.date) -> str:
+def alt_uid(uid: str, a: AlternativeDate) -> str:
+    return f"{uid}{ALT_INFIX}{a.date:%Y%m%d}-{a.id}"
+
+
+def legacy_alt_uid(uid: str, day: dt.date) -> str:
+    """The UID of an alternative's blocker before migration 0022 (one alternative per date)."""
     return f"{uid}{ALT_INFIX}{day:%Y%m%d}"
 
 
@@ -966,10 +975,11 @@ def _alt_event(
 def _wanted_alternatives(t: Appointment, today: dt.date | None) -> dict[str, AlternativeDate]:
     if not (t.calendar_uid and wants_blocker(t)):
         return {}
+    main = (t.date, t.start_time, t.end_time)
     return {
-        alt_uid(t.calendar_uid, a.date): a
+        alt_uid(t.calendar_uid, a): a
         for a in t.alternatives
-        if a.date != t.date and (today is None or a.date >= today)
+        if a.slot(t) != main and (today is None or a.date >= today)
     }
 
 
@@ -986,6 +996,7 @@ def sync_alternatives(
     listing) also cancel the ones of this Termin no longer wanted. Returns what happened."""
     if not t.calendar_uid:
         return None
+    session.flush()  # alternatives just saved need their ids for the UIDs
     wanted = _wanted_alternatives(t, today)
     entered = updated = cancelled = 0
     for uid, a in wanted.items():
@@ -1029,10 +1040,18 @@ def sync_alternatives(
 
 
 def _cancel_alternatives(calendar: CalDavCalendar, t: Appointment) -> int:
-    """Cancel the blockers of the Termin's alternative dates (before it is deleted)."""
+    """Cancel the blockers of the Termin's alternative dates (before it is deleted), also ones
+    still under the UID of v0.10.0."""
+    if not t.calendar_uid:
+        return 0
     n = 0
-    for a in t.alternatives if t.calendar_uid else []:
-        found = calendar.get(alt_uid(t.calendar_uid, a.date))
+    uids = (
+        u
+        for a in t.alternatives
+        for u in (alt_uid(t.calendar_uid, a), legacy_alt_uid(t.calendar_uid, a.date))
+    )
+    for uid in dict.fromkeys(uids):
+        found = calendar.get(uid)
         if found and found[0].status != "CANCELLED":
             calendar.put(replace(found[0], status="CANCELLED", sequence=found[0].sequence + 1), etag=found[1])
             n += 1

@@ -455,9 +455,9 @@
         {% if t.alternatives %}
         <fieldset class="choose-date">
           <legend class="help">An welchem Tag findet der Termin statt? Die anderen werden verworfen.</legend>
-          {% if t.date %}<label class="check"><input type="radio" name="chosen" value="{{ t.date.isoformat() }}" form="course-form" checked> {{ t.date|day }}</label>{% endif %}
+          {% if t.date %}<label class="check"><input type="radio" name="chosen" value="main" form="course-form" checked> {{ t.date|day }}{% if t.start_time and t.end_time %}, {{ t.start_time.strftime('%H:%M') }}–{{ t.end_time.strftime('%H:%M') }}{% endif %}</label>{% endif %}
           {% for a in t.alternatives %}
-          <label class="check"><input type="radio" name="chosen" value="{{ a.date.isoformat() }}" form="course-form"{% if loop.first and not t.date %} checked{% endif %}> {{ a|alt_day(t) }}</label>
+          <label class="check"><input type="radio" name="chosen" value="alt-{{ a.id }}" form="course-form"{% if loop.first and not t.date %} checked{% endif %}> {{ a|alt_day(t, True) }}</label>
           {% endfor %}
         </fieldset>
         {% endif %}

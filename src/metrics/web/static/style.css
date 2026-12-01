@@ -982,6 +982,9 @@ table.changes thead th { color: var(--text-muted); font-weight: 700; }
 .table tbody tr.group-row:first-child th { padding-top: 6px; }
 .table tbody tr.group-row:hover { background: none; }
 .month + .month { margin-top: 22px; }
+/* An alternative date under its Termin (WM-139): one line each, same height in Datum and Zeit. */
+.course-rows .alt-line { line-height: 1.4; }
+.card-meta .alt-line { flex-basis: 100%; }
 .course-cards { display: none; }
 .team-names { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 @media (max-width: 640px) {

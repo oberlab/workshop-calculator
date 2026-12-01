@@ -454,7 +454,8 @@ rule("selber-tag", INFO, "Anderer Kurs am selben Tag", stages=ACTIVE)(_conflict_
 @rule("alternativdatum", INFO, "Überschneidung an einem Alternativdatum", stages=(GEPLANT,))
 def alternative_date_conflicts(t: Appointment, facts: Facts):
     """A Geplant Termin's alternative dates: who or what else is planned then (main dates only), at
-    the alternative's own times or else the Termin's (WM-139)."""
+    the alternative's own times or else the Termin's (WM-139). An alternative on the Termin's own
+    date is just another option of it, never a conflict with it."""
     found = []
     team = _team(t)
     for alternative in t.alternatives:
@@ -462,6 +463,9 @@ def alternative_date_conflicts(t: Appointment, facts: Facts):
         if day < facts.today:
             continue
         start, end = alternative.times(t)
+        label = f"{day:%d.%m.%Y}"
+        if alternative.own_times(t):  # several may share a date
+            label += " " + "–".join(f"{x:%H:%M}" if x else "?" for x in (start, end))
         for other in facts.same_day.get(day, []):
             if other.id == t.id or not _in_planning(other, facts.today):
                 continue
@@ -479,7 +483,7 @@ def alternative_date_conflicts(t: Appointment, facts: Facts):
                 what = f"zur selben Zeit wie {title}"
             else:
                 what = f"anderer Kurs: {title}"
-            found.append(Finding(f"Alternativdatum {day:%d.%m.%Y}: {what}", other.id))
+            found.append(Finding(f"Alternativdatum {label}: {what}", other.id))
     return found
 
 

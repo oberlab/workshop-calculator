@@ -700,7 +700,11 @@ class _Builder:
         alt = self.course("3D-Druck kennenlernen", SCHOOL, "Realschule am Stadtpark", "Kl. 8")
         t = self.termin(alt, monday + dt.timedelta(days=37), "08:00", stage=GEPLANT, lead=SAM)
         # The second alternative at other times of its own (WM-139); the first takes the Termin's.
+        # The third is on the Termin's own date in the afternoon.
         t.alternatives = [
+            AlternativeDate(
+                date=monday + dt.timedelta(days=37), start_time=dt.time(13), end_time=dt.time(15, 15)
+            ),
             AlternativeDate(date=monday + dt.timedelta(days=38)),
             AlternativeDate(
                 date=monday + dt.timedelta(days=44), start_time=dt.time(13), end_time=dt.time(15)

@@ -345,7 +345,21 @@ def test_rule_alternativdatum():
     a.alternatives = [AlternativeDate(date=fortnight, start_time=T(14), end_time=T(15))]
     hits = [f.text for f in found(a, b, c) if f.rule == "alternativdatum"]
     assert hits[0].endswith("Kim am selben Tag bei „Calliope-Einsteiger“ (Termin 2), ohne Überschneidung")
-    assert hits[1].startswith(f"Alternativdatum {fortnight:%d.%m.%Y}: zur selben Zeit wie")
+    assert hits[1].startswith(f"Alternativdatum {fortnight:%d.%m.%Y} 14:00–15:00: zur selben Zeit wie")
+
+
+def test_an_alternative_on_the_termins_own_date_is_no_conflict_with_it():
+    """WM-139 (Alex, 2026-12-01): an alternative on the same date at other times is just another
+    option of the Termin; only the other Termine of that day count."""
+    week = TODAY + dt.timedelta(days=7)
+    a = termin(1, stage=GEPLANT, date=week)
+    a.alternatives = [AlternativeDate(date=week, start_time=T(14), end_time=T(15))]
+    conflicts = {"alternativdatum", "person-doppelt", "person-uhrzeit", "gleichzeitig", "selber-tag"}
+    assert not conflicts & set(rules_of(found(a)))
+    b = termin(2, stage=BESTAETIGT, date=week, lead=LEA, start=T(14), end=T(16))
+    hits = [f for f in found(a, b) if f.rule == "alternativdatum"]
+    assert [h.other_id for h in hits] == [2]
+    assert hits[0].text.startswith(f"Alternativdatum {week:%d.%m.%Y} 14:00–15:00: zur selben Zeit wie")
 
 
 def test_conflicts_only_from_today_on():

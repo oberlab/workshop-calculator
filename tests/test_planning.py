@@ -307,3 +307,43 @@ def test_course_list_remembers_its_tab_and_filters(world, monkeypatch):
     # A broken cookie is ignored.
     client.cookies.set(planning.FILTER_COOKIE, "%%%", path="/planung")
     assert client.get("/planung").status_code == 200
+
+
+def test_same_day_alternatives_in_the_list_and_the_choice(world, monkeypatch):
+    """WM-139 (Alex, 2026-12-01): the list shows one line per alternative under the date and time
+    (table and phone cards); "An welchem Tag?" offers each option, also two on one date."""
+    client = _team(monkeypatch)
+    later = DAY + dt.timedelta(days=1)
+    course_id = _create(
+        client,
+        world,
+        alt_date=[DAY.isoformat(), later.isoformat()],
+        alt_start=["13:00", ""],
+        alt_end=["15:00", ""],
+    )
+    t = _termin(world.db, course_id)
+    same, plain = t.alternatives
+    html = client.get("/planung").text
+    short = lambda d: f"{['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][d.weekday()]} {d:%d.%m.}"  # noqa: E731
+    assert html.count(f'<div class="alt-line muted small">oder {short(DAY)}</div>') == 1
+    assert html.count('<div class="alt-line muted small">13:00–15:00</div>') == 1
+    assert html.count('<div class="alt-line muted small">09:00–11:00</div>') == 1  # the Termin's times
+    assert f'<span class="alt-line">oder {short(DAY)} 13:00–15:00</span>' in html  # phones
+    assert f'<span class="alt-line">oder {short(later)} 09:00–11:00</span>' in html
+    assert "Alternativen" not in html and "eigene Zeit" not in html
+    page = client.get(f"/planung/{course_id}?termin={t.id}").text
+    assert 'name="chosen" value="main"' in page
+    assert f'name="chosen" value="alt-{same.id}"' in page and f'name="chosen" value="alt-{plain.id}"' in page
+    data = _basics(
+        world,
+        termin=t.id,
+        dann="confirm",
+        chosen=f"alt-{same.id}",
+        alt_date=[DAY.isoformat(), later.isoformat()],
+        alt_start=["13:00", ""],
+        alt_end=["15:00", ""],
+    )
+    response = client.post(f"/planung/{course_id}", data=data, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    t = _termin(world.db, course_id)
+    assert (t.stage, t.date, t.start_time, t.end_time) == (BESTAETIGT, DAY, dt.time(13), dt.time(15))
