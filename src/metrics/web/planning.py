@@ -571,8 +571,17 @@ async def create_course(request: Request):
             session.rollback()
             return response
         session.commit()
-        n = len(t.course.appointments)
+        termine = list(t.course.appointments)
+        n = len(termine)
         done = "Kurs angelegt." if n == 1 else f"Kurs mit {n} Terminen angelegt."
+        # The new Termine's blockers (WM-136).
+        by = _who(request)
+        note = (
+            _calendar_after(request, session, t, by)
+            if n == 1
+            else _calendar_many(request, session, termine, by)
+        )
+        done = " ".join(x for x in (done, note) if x)
         return RedirectResponse(f"/planung/{t.course_id}?hinweis={quote(done)}", status_code=303)
 
 
@@ -728,14 +737,18 @@ def _calendar_after(request: Request, session: Session, t: Appointment, by: str)
 
 def _calendar_many(request: Request, session: Session, termine: list[Appointment], by: str) -> str | None:
     """`_calendar_after` for several Termine: one update per Termin whose event changes."""
-    updated, failed = 0, []
+    updated, blocked, failed = 0, 0, []
     for t in termine:
         note = _calendar_after(request, session, t, by)
         if note and note.startswith("Kalender nicht aktualisiert"):
             failed.append(series.label(t))
+        elif note == caldav.BLOCKED_NOTE:
+            blocked += 1
         elif note:
             updated += 1
     parts = []
+    if blocked:
+        parts.append(f"Kalender: {blocked} als „Geplant“ eingetragen (ohne Einladungen).")
     if updated:
         parts.append(f"Kalender: {updated} Einträge aktualisiert.")
     if failed:
@@ -791,7 +804,8 @@ async def add_termine(course_id: int, request: Request):
         message = f"{len(added)} Termine hinzugefügt." if len(added) > 1 else "Termin hinzugefügt."
         if len(added) < len(dates):
             message += f" {len(dates) - len(added)} Tage hatten schon einen Termin."
-        return _back(added[0], message)
+        note = _calendar_many(request, session, added, _who(request))  # their blockers (WM-136)
+        return _back(added[0], " ".join(x for x in (message, note) if x))
 
 
 def _bulk_message(done: str, result: series.Bulk) -> str:
@@ -866,8 +880,8 @@ def _enter_all(request: Request, session: Session, course: Course, by: str) -> s
     for a in courses.in_order(course.appointments):
         if a.stage not in caldav.IN_CALENDAR or not (a.date and a.start_time and a.end_time):
             continue
-        if a.calendar_uid and a.calendar_state != "missing":
-            continue
+        if a.calendar_uid and a.calendar_state not in ("missing", "pending"):
+            continue  # pending: its blocker becomes the real event now (WM-136)
         try:
             caldav.enter(session, calendar, a, public_base(request), by)
             session.commit()  # each event that exists is linked at once

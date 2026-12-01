@@ -750,3 +750,27 @@ def test_public_calendar_must_be_another_calendar(monkeypatch):
             get_settings()
     finally:
         get_settings.cache_clear()
+
+
+def test_a_new_course_and_added_termine_get_their_blockers_at_once(world, fake, monkeypatch):
+    from tests.test_lists import _team
+
+    monkeypatch.setattr("metrics.web.planning.today", lambda: TODAY)
+    db = world.db
+    db.commit()
+    client = _team(monkeypatch)
+    data = {k: v[0] for k, v in world.basics().items()}
+    response = client.post("/planung/neu", data=data, follow_redirects=False)
+    assert "Kurs angelegt. " + caldav.BLOCKED_NOTE in unquote(response.headers["location"])
+    t = db.scalars(sa.select(Appointment)).one()
+    assert fake.event(t.calendar_uid).summary.startswith(caldav.BLOCKER_PREFIX)
+    later = NEXT_WEEK + dt.timedelta(days=7)
+    response = client.post(
+        f"/planung/{t.course_id}/termine",
+        data={"termin": t.id, "rhythmus": "daten", "datum": later.isoformat()},
+        follow_redirects=False,
+    )
+    assert "Kalender: 1 als „Geplant“ eingetragen" in unquote(response.headers["location"])
+    db.expire_all()
+    added = db.scalars(sa.select(Appointment).where(Appointment.date == later)).one()
+    assert fake.event(added.calendar_uid).status == "TENTATIVE" and _outbox(fake) == []
