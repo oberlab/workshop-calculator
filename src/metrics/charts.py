@@ -535,9 +535,10 @@ def sessions_by_group(
 def cumulative_sessions(points: list[tuple], theme: Theme, x_title: str) -> dict:
     """Held Termine added up over time, one step per day with Termine; the last point is the total."""
     values = [{"date": day.isoformat(), "total": total} for day, total in points]
+    # No explicit domain (the data spans first to last day anyway): Vega-Lite turns a temporal domain
+    # into datetime() signals, which the CSP-safe interpreter evaluates to Invalid Date, so every
+    # point landed at x = 0 (WM-151).
     scale = {"type": "utc"}
-    if points:
-        scale["domain"] = [points[0][0].isoformat(), points[-1][0].isoformat()]
     span = (points[-1][0] - points[0][0]).days if points else 0
     accent = theme.colors.get("accent", "#00a4c4")
     return {

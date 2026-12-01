@@ -119,3 +119,14 @@ def test_temporal_scale_is_utc(instance):
     spec = charts.sessions_over_time(segments("week"), "week", instance.theme, "")
     assert spec["encoding"]["x"]["scale"]["type"] == "utc"
     assert spec["encoding"]["x2"] == {"field": "end"}
+
+
+def test_cumulative_has_no_explicit_time_domain(instance):
+    # Vega-Lite compiles a temporal domain into datetime() signals that the CSP-safe interpreter
+    # turns into Invalid Date: the whole area collapsed onto x = 0 (WM-151). The data spans the period.
+    points = [(date(2019, 12, 2), 1), (date(2023, 5, 8), 500), (date(2026, 11, 20), 1000)]
+    spec = charts.cumulative_sessions(points, instance.theme, "Dezember 2019 – November 2026")
+    x = spec["encoding"]["x"]
+    assert x["scale"] == {"type": "utc"}
+    assert x["axis"]["tickCount"] == {"interval": "year", "step": 1}
+    assert [v["date"] for v in spec["data"]["values"]] == ["2019-12-02", "2023-05-08", "2026-11-20"]
