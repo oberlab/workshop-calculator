@@ -396,6 +396,23 @@ def test_formate_shows_the_category_as_a_tag_in_its_own_column(seeded, monkeypat
     assert ">Malen</a>" in found and ">Löten</a>" not in found
 
 
+def test_orte_page_marks_a_place_for_the_internal_oberlab_calendar(seeded, monkeypatch):
+    """WM-163: an admin ticks "Im internen Oberlab Kalender"; the change is in the Verlauf."""
+    admin = _admin(monkeypatch)
+    place = _place(seeded, "Makerspace")
+    detail = admin.get(f"/stammdaten/orte?id={place.id}").text
+    assert 'name="makerspace_calendar"' in detail and "Im internen Oberlab Kalender" in detail
+    data = lists.form_values(lists.PLACES, place) | {"makerspace_calendar": "1"}
+    response = admin.post(f"/stammdaten/orte/{place.id}", data=data, follow_redirects=False)
+    assert response.status_code == 303
+    seeded.expire_all()
+    place = _place(seeded, "Makerspace")
+    assert place.makerspace_calendar
+    rows = [h for h in _history(seeded, "places", place.id) if h.field == "makerspace_calendar"]
+    assert [(r.old_value, r.new_value) for r in rows] == [("False", "True")]
+    assert "interner Oberlab-Kalender" in lists.describe(place, {})
+
+
 def test_picker_endpoint(seeded, monkeypatch):
     client = _team(monkeypatch)
     place = _place(seeded, "Makerspace")

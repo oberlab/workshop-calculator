@@ -256,3 +256,23 @@ def test_migration_0020_adds_empty_alternative_times_and_takes_them_back(pg_serv
     with engine.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM appointment_alternatives")).scalar_one() == 1
     engine.dispose()
+
+
+def test_migration_0021_adds_an_unmarked_makerspace_flag_and_takes_it_back(pg_server):
+    """WM-163: no place is in the internal Oberlab calendar after the migration; the downgrade drops it."""
+    url = pg_server.create_database()
+    alembic_upgrade(url, "0020")
+    engine = sa.create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(sa.text("INSERT INTO places (name) VALUES ('Werkstatt')"))
+    alembic_upgrade(url, "0021")
+
+    def columns() -> set[str]:
+        return {c["name"] for c in sa.inspect(engine).get_columns("places")}
+
+    assert "makerspace_calendar" in columns()
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT makerspace_calendar FROM places")).scalar_one() is False
+    alembic_downgrade(url, "0020")
+    assert "makerspace_calendar" not in columns()
+    engine.dispose()

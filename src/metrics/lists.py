@@ -234,6 +234,8 @@ def describe(entry, types: dict[str, str]) -> str:
             parts.append(entry.municipality)
         elif entry.address:
             parts.append(entry.address)
+        if entry.makerspace_calendar:
+            parts.append("interner Oberlab-Kalender")
     elif isinstance(entry, Context):
         if entry.page_slug:
             parts.append(f"Projektseite {entry.page_title or entry.name}")
@@ -533,6 +535,13 @@ FIELDS: dict[Kind, tuple[Field, ...]] = {
         Field("lat", "Breitengrad", "number"),
         Field("lon", "Längengrad", "number"),
         Field("travel_hours", "Fahrtzeit (Std.)", "number", help="Zuschlag pro Person und Termin, z. B. 1"),
+        Field(
+            "makerspace_calendar",
+            "Im internen Oberlab Kalender",
+            "bool",
+            help="Bestätigte Termine hier stehen zusätzlich im internen Oberlab-Kalender: "
+            "Format, Zeit, Ort und Team",
+        ),
     ),
     CONTEXTS: (
         Field("name", "Name", required=True),

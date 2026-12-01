@@ -39,6 +39,9 @@ class Settings:
     # The public calendar (WM-110), same account and login: Termine of contexts marked "Im
     # öffentlichen Kalender" also appear there, without names. Without it there is only the internal one.
     caldav_public_url: str | None = None
+    # The makerspace calendar (WM-163), same account and login (shared with it, with write access):
+    # Termine at places marked "Im Makerspace-Kalender" also appear there. Without it there is none.
+    caldav_internal_url: str | None = None
     # Kimai Cloud (WM-142): absences and weekly hours, read hourly by the scheduler with the API token
     # of a read-only account. Without both the Kimai job does nothing. Never log the token.
     kimai_url: str | None = None
@@ -77,6 +80,7 @@ def get_settings() -> Settings:
         caldav_password=os.environ.get("CALDAV_PASSWORD") or None,
         caldav_organizer=os.environ.get("CALDAV_ORGANIZER") or None,
         caldav_public_url=_public_calendar_url(),
+        caldav_internal_url=_makerspace_calendar_url(),
         kimai_url=(os.environ.get("KIMAI_URL") or "").strip().rstrip("/") or None,
         kimai_token=(os.environ.get("KIMAI_TOKEN") or "").strip() or None,
         backup_dir=Path(os.environ.get("BACKUP_DIR") or "backups/nightly"),
@@ -111,3 +115,14 @@ def _public_calendar_url() -> str | None:
     if public and public.rstrip("/") == internal.rstrip("/"):
         raise ValueError("CALDAV_PUBLIC_URL must be another calendar than CALDAV_URL")
     return public
+
+
+def _makerspace_calendar_url() -> str | None:
+    makerspace = (os.environ.get("CALDAV_INTERNAL_URL") or "").strip() or None
+    if makerspace is None:
+        return None
+    # Fail loudly, as for the public calendar: one calendar for two purposes would mix their events.
+    for name in ("CALDAV_URL", "CALDAV_PUBLIC_URL"):
+        if makerspace.rstrip("/") == (os.environ.get(name) or "").strip().rstrip("/"):
+            raise ValueError(f"CALDAV_INTERNAL_URL must be another calendar than {name}")
+    return makerspace

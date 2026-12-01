@@ -57,10 +57,17 @@ The public calendar (`CALDAV_PUBLIC_URL`, same account; Alex, 2026-11-19, option
 an event whose context is marked "Im öffentlichen Kalender" (e.g. Ferienprogramm) also gets a
 second event there, with only the format, time, place and the context's name: no organizer, no
 attendees (so nobody is mailed), no internal link, no notes. It follows the internal event
-(`sync_public`): created with it, updated when it changes, cancelled (never deleted) when the Termin
+(`sync_mirror`): created with it, updated when it changes, cancelled (never deleted) when the Termin
 is cancelled, goes back to Geplant or is deleted, or when its context no longer asks for it. Its UID
 is the internal UID plus `-oeffentlich`, so it needs no column of its own. A public calendar that is
 down never stops the internal one: the check (every 15 minutes) catches up.
+
+The internal Oberlab calendar (`CALDAV_INTERNAL_URL`, the makerspace's own calendar shared with the
+same account; Alex, 2026-12-01, WM-163) works the same way for Termine whose (effective) place is
+marked "Im internen Oberlab Kalender" on the Orte page: format, time, place, the context's name, and
+lead and support by short name. UID suffix `-makerspace`. Both are "mirrors" (`Mirror`, `MIRRORS`):
+one table row each with its calendar, UID suffix, wanted rule and Verlauf wording; the code that
+writes and checks them is shared. Neither shows a Geplant blocker.
 
 Standard library only. Times inside the app are naive local times (Europe/Berlin); events are
 written in that local time with its zone (`VTIMEZONE`), so calendars and e-mails show it as is.
@@ -72,6 +79,7 @@ import secrets
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from zoneinfo import ZoneInfo
 
@@ -79,7 +87,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from metrics import hints, lists
-from metrics.config import get_settings
+from metrics.config import Settings, get_settings
 from metrics.db import (
     ABGESAGT,
     BESTAETIGT,
@@ -433,14 +441,6 @@ def get_calendar() -> CalDavCalendar | None:
     return CalDavCalendar(s.caldav_url, s.caldav_username, s.caldav_password, s.caldav_organizer)
 
 
-def get_public_calendar() -> CalDavCalendar | None:
-    """The public calendar, or None. Same login as the internal one; no organizer: nobody is invited."""
-    s = get_settings()
-    if not (s.caldav_url and s.caldav_public_url):
-        return None
-    return CalDavCalendar(s.caldav_public_url, s.caldav_username, s.caldav_password)
-
-
 def link_base() -> str:
     return get_settings().public_url or ""
 
@@ -619,28 +619,93 @@ def changes(expected: Event, actual: Event) -> list[tuple[str, str, str]]:
     return found
 
 
-# --- The public calendar -------------------------------------------------------------------------
-
-PUBLIC_SUFFIX = "-oeffentlich"
+# --- The mirror calendars: public and makerspace -----------------------------------------------
 
 
-def public_uid(t: Appointment) -> str | None:
-    return f"{t.calendar_uid}{PUBLIC_SUFFIX}" if t.calendar_uid else None
+@dataclass(frozen=True)
+class Mirror:
+    """A calendar that shows a copy of a Bestätigt Termin's event (see the module docstring): no
+    organizer, no attendees (nobody is mailed), no link, no notes. Its UID is the internal UID plus
+    `suffix`. `wanted`: the Termin's flag asks for it (the stage aside); `names`: the description
+    also names lead and support (internal calendars only)."""
+
+    key: str  # its list in `CheckResult`
+    suffix: str
+    url: Callable[[Settings], str | None]
+    wanted: Callable[[Appointment], bool]
+    names: bool
+    entered: tuple[str, str]  # (Verlauf reason, note for the page)
+    updated: tuple[str, str]
+    cancelled: tuple[str, str]
+    down: str  # the note when it cannot be reached
+    name: str  # in the check's failures: the calendar,
+    label: str  # and a Termin in it
+
+    def calendar(self) -> CalDavCalendar | None:
+        """The calendar, or None. Same login as the internal one; no organizer: nobody is invited."""
+        s = get_settings()
+        if not (s.caldav_url and (url := self.url(s))):
+            return None
+        return CalDavCalendar(url, s.caldav_username, s.caldav_password)
+
+    def uid(self, t: Appointment) -> str | None:
+        return f"{t.calendar_uid}{self.suffix}" if t.calendar_uid else None
 
 
-def public_event(t: Appointment, uid: str) -> Event | None:
-    """What the public sees: format, time, place with address, the context's name. Nothing else."""
+PUBLIC = Mirror(
+    key="public",
+    suffix="-oeffentlich",
+    url=lambda s: s.caldav_public_url,
+    wanted=lambda t: t.context is not None and t.context.public_calendar,
+    names=False,
+    entered=("in den öffentlichen Kalender eingetragen", "Im öffentlichen Kalender eingetragen."),
+    updated=("öffentlicher Kalender aktualisiert", "Öffentlicher Kalender aktualisiert."),
+    cancelled=("im öffentlichen Kalender abgesagt", "Im öffentlichen Kalender abgesagt."),
+    down="Der öffentliche Kalender ist nicht erreichbar; der Abgleich holt es nach.",
+    name="öffentlicher Kalender",
+    label="öffentlich",
+)
+MAKERSPACE = Mirror(
+    key="makerspace",
+    suffix="-makerspace",
+    url=lambda s: s.caldav_internal_url,
+    wanted=lambda t: t.place is not None and t.place.makerspace_calendar,
+    names=True,
+    entered=("in den internen Oberlab-Kalender eingetragen", "Im internen Oberlab-Kalender eingetragen."),
+    updated=("interner Oberlab-Kalender aktualisiert", "Interner Oberlab-Kalender aktualisiert."),
+    cancelled=("im internen Oberlab-Kalender abgesagt", "Im internen Oberlab-Kalender abgesagt."),
+    down="Der interne Oberlab-Kalender ist nicht erreichbar; der Abgleich holt es nach.",
+    name="interner Oberlab-Kalender",
+    label="intern",
+)
+MIRRORS = (PUBLIC, MAKERSPACE)
+
+
+def get_public_calendar() -> CalDavCalendar | None:
+    return PUBLIC.calendar()
+
+
+def get_makerspace_calendar() -> CalDavCalendar | None:
+    return MAKERSPACE.calendar()
+
+
+def mirror_event(mirror: Mirror, t: Appointment, uid: str) -> Event | None:
+    """What a mirror shows: format, time, place with address, the context's name; in an internal
+    one also lead and support by short name. Nothing else."""
     if not (t.date and t.start_time and t.end_time):
         return None
     place = t.place.name if t.place else None
     where = ", ".join(x for x in (place, t.place.address if t.place else None) if x) or None
+    lines = [(t.context.page_title or t.context.name)] if t.context else []
+    if mirror.names and (team := _team(t)):
+        lines.append(" · ".join(f"{role}: {p.short_name}" for p, role in team))
     return Event(
         uid=uid,
         summary=t.format.name if t.format else hints.title(t),
         start=dt.datetime.combine(t.date, t.start_time),
         end=dt.datetime.combine(t.date, t.end_time),
         location=where,
-        description=(t.context.page_title or t.context.name) if t.context else None,
+        description="\n".join(lines) or None,
         status="CONFIRMED",
     )
 
@@ -648,47 +713,48 @@ def public_event(t: Appointment, uid: str) -> Event | None:
 _UNREAD = object()
 
 
-def sync_public(
-    session: Session, t: Appointment, by: str, uid: str | None = None, current=_UNREAD
-) -> str | None:
-    """Bring the Termin's public event in line: there while the Termin is Bestätigt, has an event
-    and its context asks for it; otherwise cancelled (never deleted). Returns what happened, or None.
-    `uid`: the public UID when the internal one is about to be dropped (`withdraw`); `current`: the
-    event as the check already read it (None: there is none). Raises CalendarError."""
-    public = get_public_calendar()
-    uid = uid or public_uid(t)
-    if public is None or uid is None:
+def sync_mirror(mirror: Mirror, session: Session, t: Appointment, by: str, current=_UNREAD) -> str | None:
+    """Bring the Termin's event in a mirror calendar in line: there while the Termin is Bestätigt,
+    has an event and its flag asks for it; otherwise cancelled (never deleted). Returns what
+    happened, or None. `current`: the event as the check already read it (None: there is none).
+    Raises CalendarError."""
+    calendar = mirror.calendar()
+    uid = mirror.uid(t)
+    if calendar is None or uid is None:
         return None
     if current is _UNREAD:
-        current = public.get(uid)
-    shown = t.stage in IN_CALENDAR and t.context is not None and t.context.public_calendar
-    if shown and (expected := public_event(t, uid)) is not None:
+        current = calendar.get(uid)
+    shown = t.stage in IN_CALENDAR and mirror.wanted(t)
+    if shown and (expected := mirror_event(mirror, t, uid)) is not None:
         if current is None:
-            public.put(expected, create=True)
-            reason, note = "in den öffentlichen Kalender eingetragen", "Im öffentlichen Kalender eingetragen."
+            calendar.put(expected, create=True)
+            reason, note = mirror.entered
         else:
             actual, etag = current
             if not changes(expected, actual):
                 return None
             expected.sequence = actual.sequence + 1
-            public.put(expected, etag=etag)
-            reason, note = "öffentlicher Kalender aktualisiert", "Öffentlicher Kalender aktualisiert."
+            calendar.put(expected, etag=etag)
+            reason, note = mirror.updated
     elif not shown and current is not None and current[0].status != "CANCELLED":
         actual, etag = current
-        public.put(replace(actual, status="CANCELLED", sequence=actual.sequence + 1), etag=etag)
-        reason, note = "im öffentlichen Kalender abgesagt", "Im öffentlichen Kalender abgesagt."
+        calendar.put(replace(actual, status="CANCELLED", sequence=actual.sequence + 1), etag=etag)
+        reason, note = mirror.cancelled
     else:
         return None
     _log(session, t, by, reason, uid)
     return note
 
 
-def _public(session: Session, t: Appointment, by: str, uid: str | None = None) -> str | None:
-    """`sync_public` for the pages: a public calendar that is down only gets a note."""
-    try:
-        return sync_public(session, t, by, uid)
-    except CalendarError:
-        return "Der öffentliche Kalender ist nicht erreichbar; der Abgleich holt es nach."
+def _mirrors(session: Session, t: Appointment, by: str) -> str | None:
+    """`sync_mirror` for every mirror, for the pages: one that is down only gets a note."""
+    notes = []
+    for mirror in MIRRORS:
+        try:
+            notes.append(sync_mirror(mirror, session, t, by))
+        except CalendarError:
+            notes.append(mirror.down)
+    return " ".join(x for x in notes if x) or None
 
 
 # --- Writing --------------------------------------------------------------------------------------
@@ -716,7 +782,7 @@ def enter(session: Session, calendar: CalDavCalendar, t: Appointment, base: str,
     _store_responses(session, t, event)
     hints.refresh(session, [t.id])
     note = "In den Kalender eingetragen." + (f" Eingeladen: {invited}." if invited else "")
-    return " ".join(x for x in (note, _public(session, t, by)) if x)
+    return " ".join(x for x in (note, _mirrors(session, t, by)) if x)
 
 
 def push(
@@ -728,16 +794,16 @@ def push(
     current: tuple[Event, str | None] | None = None,
     defer: bool = False,
 ) -> str | None:
-    """`_push` for the internal event, then the public one (`sync_public`); returns what happened.
+    """`_push` for the internal event, then the mirrors (`sync_mirror`); returns what happened.
     `defer` (after a save on the pages): a blocker that would now invite people is left to the
-    next check run (`CAL_PENDING`), and so is the public event."""
+    next check run (`CAL_PENDING`), and so are the mirror events."""
     note = _push(session, calendar, t, base, by, current, defer)
-    public = (
-        _public(session, t, by)
+    mirrored = (
+        _mirrors(session, t, by)
         if t.calendar_uid and t.stage != GEPLANT and t.calendar_state != CAL_PENDING
         else None
     )
-    return " ".join(x for x in (note, public) if x) or None
+    return " ".join(x for x in (note, mirrored) if x) or None
 
 
 def _push(
@@ -1009,14 +1075,14 @@ def cancel_event(
     session: Session, calendar: CalDavCalendar, t: Appointment, base: str, by: str
 ) -> str | None:
     """Before a Geplant Termin is deleted: its event (blocker or not) is cancelled (attendees are
-    told), not deleted; so is its public one."""
-    public = _public(session, t, by)
+    told), not deleted; so are its mirror events."""
+    mirrored = _mirrors(session, t, by)
     if _cancel_alternatives(calendar, t):
         _log(session, t, by, "Alternativdaten im Kalender abgesagt (Termin gelöscht)", t.calendar_uid)
     if not _cancel(calendar, t, "Termin gelöscht."):
-        return public
+        return mirrored
     _log(session, t, by, "im Kalender abgesagt (Termin gelöscht)", t.calendar_uid)
-    return " ".join(x for x in ("Kalendereintrag abgesagt.", public) if x)
+    return " ".join(x for x in ("Kalendereintrag abgesagt.", mirrored) if x)
 
 
 def withdraw(
@@ -1026,7 +1092,7 @@ def withdraw(
     and unlinked; a new blocker under a new UID takes its place, so a later confirmation invites
     under a UID nobody saw cancelled."""
     uid = t.calendar_uid
-    public = _public(session, t, by, public_uid(t))  # Geplant: the public event is cancelled too
+    mirrored = _mirrors(session, t, by)  # Geplant, still linked: the mirror events are cancelled too
     cancelled = _cancel(calendar, t, "Termin wieder in Planung (nicht bestätigt).")
     lists._log(
         session,
@@ -1048,7 +1114,7 @@ def withdraw(
         blocked = None  # the check creates it later
     hints.refresh(session, [t.id])
     note = "Kalendereintrag abgesagt (wieder geplant)." if cancelled else None
-    return " ".join(x for x in (note, blocked, public) if x) or None
+    return " ".join(x for x in (note, blocked, mirrored) if x) or None
 
 
 def preview(calendar: CalDavCalendar, t: Appointment, base: str) -> list[tuple[str, str, str]] | None:
@@ -1100,6 +1166,7 @@ class CheckResult:
     pushed: list[str] = field(default_factory=list)  # "Termin 12: Kalender aktualisiert: Termin."
     failed: list[str] = field(default_factory=list)
     public: list[str] = field(default_factory=list)  # changes in the public calendar
+    makerspace: list[str] = field(default_factory=list)  # in the internal Oberlab calendar (WM-163)
     entered: list[str] = field(default_factory=list)  # new blockers and automatic entries (WM-136)
 
     def summary(self) -> str:
@@ -1115,6 +1182,8 @@ class CheckResult:
             text += f"; entered {len(self.entered)}: " + " | ".join(self.entered)
         if self.public:
             text += f"; public calendar {len(self.public)}: " + " | ".join(self.public)
+        if self.makerspace:
+            text += f"; makerspace calendar {len(self.makerspace)}: " + " | ".join(self.makerspace)
         return text
 
 
@@ -1182,7 +1251,7 @@ def check(session: Session, calendar: CalDavCalendar, today: dt.date, base: str 
     for t in termine:
         if t.calendar_state != CAL_OUTDATED:
             continue
-        pushed_ids.add(t.id)  # `push` also brings its public event in line
+        pushed_ids.add(t.id)  # `push` also brings its mirror events in line
         try:
             note = push(session, calendar, t, base, AUTOMATIC)
         except CalendarError as error:
@@ -1191,7 +1260,8 @@ def check(session: Session, calendar: CalDavCalendar, today: dt.date, base: str 
         if note and t.calendar_state != CAL_OUTDATED:  # outdated: no times, nothing was written
             result.pushed.append(f"Termin {t.id}: {note}")
 
-    _check_public(session, [t for t in termine if t.id not in pushed_ids], today, result)
+    for mirror in MIRRORS:
+        _check_mirror(mirror, session, [t for t in termine if t.id not in pushed_ids], today, result)
     for t in termine:
         try:
             note = sync_alternatives(session, calendar, t, base, AUTOMATIC, listed=events, today=today)
@@ -1260,32 +1330,34 @@ def _enter_new(
             result.entered.append(f"Termin {t.id}: {note}")
 
 
-def _check_public(session: Session, termine: list[Appointment], today: dt.date, result: CheckResult) -> None:
-    """The public calendar's part of the check: one listing, then `sync_public` per Termin (e.g. a
-    context newly marked, or unmarked, or a change the public calendar missed while it was down)."""
-    public = get_public_calendar()
-    if public is None:
+def _check_mirror(
+    mirror: Mirror, session: Session, termine: list[Appointment], today: dt.date, result: CheckResult
+) -> None:
+    """A mirror calendar's part of the check: one listing, then `sync_mirror` per Termin (e.g. a
+    context or place newly marked, or unmarked, or a change the mirror missed while it was down)."""
+    calendar = mirror.calendar()
+    if calendar is None:
         return
     try:
-        listed = public.events(today - dt.timedelta(days=1), today + dt.timedelta(days=LOOKAHEAD_DAYS))
+        listed = calendar.events(today - dt.timedelta(days=1), today + dt.timedelta(days=LOOKAHEAD_DAYS))
     except CalendarError as error:
-        result.failed.append(f"öffentlicher Kalender: {error}")
+        result.failed.append(f"{mirror.name}: {error}")
         return
     found = {e.uid: e for e in listed}
     for t in termine:
-        uid = public_uid(t)
+        uid = mirror.uid(t)
         if uid is None:
             continue
         try:
             # Not listed: none, unless the Termin wants one (then ask, it may lie outside the window).
-            wanted = t.context is not None and t.context.public_calendar
-            current = (found[uid], None) if uid in found else (public.get(uid) if wanted else None)
-            note = sync_public(session, t, AUTOMATIC, current=current)
+            wanted = mirror.wanted(t)
+            current = (found[uid], None) if uid in found else (calendar.get(uid) if wanted else None)
+            note = sync_mirror(mirror, session, t, AUTOMATIC, current=current)
         except CalendarError as error:
-            result.failed.append(f"Termin {t.id} (öffentlich): {error}")
+            result.failed.append(f"Termin {t.id} ({mirror.label}): {error}")
             continue
         if note:
-            result.public.append(f"Termin {t.id}: {note}")
+            getattr(result, mirror.key).append(f"Termin {t.id}: {note}")
 
 
 def responses(t: Appointment) -> list[tuple[str, str, str]]:
