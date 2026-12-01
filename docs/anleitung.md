@@ -29,7 +29,7 @@ Die Eckdaten und Klasse/Alter lassen sich bei jedem offenen Termin ändern, auch
 - **Format, Kontext, Ort** werden aus Listen gewählt. Fehlt ein Eintrag, **Neu vorschlagen**: er ist sofort nutzbar, ein Admin bestätigt ihn aber, bevor ein Termin abgeschlossen werden kann.
 - **Klasse/Alter:** Schulklasse (Klassenstufe), Lehrkräfte, Durchschnittsalter (Kinder) oder Altersgruppe (Erwachsene). An einer Schule gehen nur Schulklasse oder Lehrkräfte.
 - **Team:** Kursleitung und Unterstützung. Wer zur selben Zeit schon eingeplant ist, steht in der Auswahl als „belegt“.
-- **Alternativdaten:** solange der Termin geplant ist, gehen mehrere mögliche Tage, jeder mit eigenem Beginn und Ende; leer gelassen gelten Beginn und Ende des Termins. „Bestätigen“ fragt, welcher es wird, und der Termin übernimmt dessen Datum und Zeiten.
+- **Alternativdaten:** solange der Termin geplant ist, gehen mehrere mögliche Tage, jeder mit eigenem Beginn und Ende; leer gelassen gelten Beginn und Ende des Termins. Ein Alternativdatum darf auch am selben Tag wie der Termin oder wie ein anderes Alternativdatum liegen, wenn die Zeiten andere sind (etwa vormittags oder nachmittags). Jedes steht als „Geplant (Alternativdatum)“ im Kalender und in der Kursliste als eigene Zeile unter dem Datum. „Bestätigen“ fragt, welche Möglichkeit es wird, und der Termin übernimmt deren Datum und Zeiten.
 
 ### Die Phasen eines Termins
 

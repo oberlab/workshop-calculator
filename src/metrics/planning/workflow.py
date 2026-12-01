@@ -12,8 +12,8 @@ Termine have none).
 
 Rules (decisions of WM-90, `PLANUNG_REGELN.md`):
 - Geplant enforces nothing (a day without times is fine) and allows alternative dates, each with
-  its own start and end or the Termin's (WM-139); "Bestätigen" asks which date it is and takes its
-  times along.
+  its own start and end or the Termin's (WM-139), also on the same date at other times;
+  "Bestätigen" asks which option it is and takes its date and times along.
 - Bestätigt requires date, start, end, context, class/age and place, also on every later save.
 - Teilnehmende and Herkunft can be entered in every stage (Alex, 2026-11-13, replacing the WM-90
   rule "only from Durchgeführt"); they are required for the final confirmation only, and no hint
@@ -417,27 +417,60 @@ def parse_origins(form: Form, errors: list) -> dict[str, int]:
     return origins
 
 
-def parse_alternatives(form: Form, main: dt.date | None, errors: list) -> list[AlternativeDate]:
+def parse_alternatives(
+    form: Form,
+    main: dt.date | None,
+    errors: list,
+    start: dt.time | None = None,
+    end: dt.time | None = None,
+) -> list[AlternativeDate]:
     """The alternative dates of the form (`alt_date` with `alt_start` and `alt_end` per row, WM-139):
-    empty times mean the Termin's own; otherwise both, the end after the start. A row without a date,
-    the main date and a date given twice (the first row counts) are dropped."""
+    empty times mean the Termin's own (`start`, `end`); otherwise both, the end after the start. An
+    alternative may be on the main date or share a date with another one if the times differ (Alex,
+    2026-12-01). Dropped: a row without a date, the main date at the main times (the Termin itself)
+    and the same date and times given twice (the first row counts)."""
     dates, starts, ends = (form.get(name, []) for name in ("alt_date", "alt_start", "alt_end"))
-    found: dict[dt.date, AlternativeDate] = {}
+    found: dict[tuple, AlternativeDate] = {}
     for i, value in enumerate(dates):
         day = parse_date(clean_name(value), "Alternativdatum", errors)
-        if day is None or day == main or day in found:
+        if day is None:
             continue
         label, before = f"Alternativdatum {_show(day)}", len(errors)
-        start = _time(clean_name(starts[i] if i < len(starts) else ""), f"{label}, Beginn", errors)
-        end = _time(clean_name(ends[i] if i < len(ends) else ""), f"{label}, Ende", errors)
+        own_start = _time(clean_name(starts[i] if i < len(starts) else ""), f"{label}, Beginn", errors)
+        own_end = _time(clean_name(ends[i] if i < len(ends) else ""), f"{label}, Ende", errors)
         if len(errors) > before:
             pass  # an invalid time is its own error
-        elif bool(start) != bool(end):
+        elif bool(own_start) != bool(own_end):
             errors.append(f"{label}: Beginn und Ende angeben oder beide leer lassen")
-        elif start and end and end <= start:
+        elif own_start and own_end and own_end <= own_start:
             errors.append(f"{label}, Ende: muss nach dem Beginn liegen")
-        found[day] = AlternativeDate(date=day, start_time=start, end_time=end)
-    return [found[d] for d in sorted(found)]
+        own = bool(own_start or own_end)
+        slot = (day, own_start, own_end) if own else (day, start, end)
+        if slot == (main, start, end) or slot in found:
+            continue
+        found[slot] = AlternativeDate(date=day, start_time=own_start, end_time=own_end)
+    return [found[k] for k in sorted(found, key=lambda k: (k[0], k[1] or dt.time.min, k[2] or dt.time.min))]
+
+
+def _keep_ids(current: list[AlternativeDate], parsed: list[AlternativeDate]) -> list[AlternativeDate]:
+    """The parsed alternatives, reusing the Termin's rows so an alternative keeps its id (the
+    "An welchem Tag?" choice and its calendar blocker refer to it): first a row with the same date
+    and times, then one with the same date, which takes the new times."""
+    free = list(current)
+    result: list[AlternativeDate | None] = [None] * len(parsed)
+    for same_times in (True, False):
+        for i, new in enumerate(parsed):
+            if result[i] is not None:
+                continue
+            for old in free:
+                if old.date == new.date and (
+                    not same_times or (old.start_time, old.end_time) == (new.start_time, new.end_time)
+                ):
+                    old.start_time, old.end_time = new.start_time, new.end_time
+                    result[i] = old
+                    free.remove(old)
+                    break
+    return [kept or new for kept, new in zip(result, parsed, strict=True)]
 
 
 def _apply_appointment(session: Session, t: Appointment, form: Form, allowed: set, errors: list) -> None:
@@ -447,7 +480,8 @@ def _apply_appointment(session: Session, t: Appointment, form: Form, allowed: se
         t.end_time = _time(one(form, "end_time"), "Ende", errors)
         t.duration_hours = _duration(t)
     if ALTERNATIVES in allowed:
-        t.alternatives = parse_alternatives(form, t.date, errors)
+        parsed = parse_alternatives(form, t.date, errors, t.start_time, t.end_time)
+        t.alternatives = _keep_ids(t.alternatives, parsed)
     if TEAM in allowed:
         lead = _pick(session, Person, one(form, "lead"), "Kursleitung", errors, t.lead)
         t.lead = lead
@@ -577,23 +611,52 @@ def _move(session: Session, t: Appointment, stage: str, by: str, reason: str | N
     hints.refresh(session, [t.id])
 
 
-def confirm(session: Session, t: Appointment, chosen: dt.date | None, by: str) -> None:
-    """Geplant -> Bestätigt; with alternative dates, `chosen` says which date it is. A chosen
-    alternative with its own times brings them along (WM-139)."""
+MAIN_CHOICE = "main"  # the "An welchem Tag?" value of the Termin's own date and times
+
+
+def choice_value(a: AlternativeDate) -> str:
+    """The "An welchem Tag?" value of an alternative: its id (several may share a date)."""
+    return f"alt-{a.id}"
+
+
+def main_label(t: Appointment) -> str:
+    """The Termin's own date as the Verlauf shows it among its alternatives: with its times when an
+    alternative is on the same date."""
+    if any(a.date == t.date for a in t.alternatives) and (t.start_time or t.end_time):
+        return f"{_show(t.date)} {_show(t.start_time) or '?'}–{_show(t.end_time) or '?'}"
+    return _show(t.date)
+
+
+def confirm(session: Session, t: Appointment, chosen: dt.date | str | None, by: str) -> None:
+    """Geplant -> Bestätigt; with alternatives, `chosen` says which option it is: `MAIN_CHOICE`, an
+    alternative's `choice_value`, or a date that only one option has. A chosen alternative brings
+    its date and its own times along (WM-139)."""
     if t.stage != GEPLANT:
         raise FormError("Nur geplante Termine können bestätigt werden.")
-    chosen = chosen or t.date
     if t.alternatives:
-        alternatives = {a.date: a for a in t.alternatives}
-        options = ({t.date} if t.date else set()) | set(alternatives)
+        session.flush()  # alternatives just saved need their ids
+        options: dict[str, AlternativeDate | None] = {MAIN_CHOICE: None} if t.date else {}
+        options |= {choice_value(a): a for a in t.alternatives}
+        if chosen is None or chosen == "":
+            chosen = MAIN_CHOICE
+        elif isinstance(chosen, dt.date):
+            on_day = [k for k, a in options.items() if (a.date if a else t.date) == chosen]
+            chosen = on_day[0] if len(on_day) == 1 else None
         if chosen not in options:
             raise FormError("Bitte das Datum wählen, an dem der Termin stattfindet.")
-        labels = {t.date: _show(t.date)} | {d: alternative_label(a, t) for d, a in alternatives.items()}
-        dropped = ", ".join(labels[d] for d in sorted(options - {chosen}))
-        if chosen != t.date:
+
+        def order(key: str) -> tuple:
+            day, start, end = options[key].slot(t) if options[key] else (t.date, t.start_time, t.end_time)
+            return day, start or dt.time.min, end or dt.time.min
+
+        labels = {MAIN_CHOICE: main_label(t)} | {
+            choice_value(a): alternative_label(a, t) for a in t.alternatives
+        }
+        dropped = ", ".join(labels[k] for k in sorted(options, key=order) if k != chosen)
+        if (picked := options[chosen]) is not None:
             before = appointment_snapshot(t)
-            t.date = chosen
-            t.start_time, t.end_time = alternatives[chosen].times(t)
+            t.date = picked.date
+            t.start_time, t.end_time = picked.times(t)
             t.duration_hours = _duration(t)
             after = appointment_snapshot(t)
             fields = ("date", "start_time", "end_time", "duration_hours")

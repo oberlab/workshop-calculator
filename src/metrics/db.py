@@ -494,7 +494,8 @@ class Appointment(Base):
     support: Mapped[list[Person]] = relationship(secondary=appointment_support)
     origins: Mapped[list["AppointmentOrigin"]] = relationship(cascade="all, delete-orphan")
     alternatives: Mapped[list["AlternativeDate"]] = relationship(
-        cascade="all, delete-orphan", order_by="AlternativeDate.date"
+        cascade="all, delete-orphan",
+        order_by="(AlternativeDate.date, AlternativeDate.start_time, AlternativeDate.id)",
     )
     calendar_responses: Mapped[list["CalendarResponse"]] = relationship(
         cascade="all, delete-orphan", order_by="CalendarResponse.email"
@@ -550,15 +551,15 @@ class AppointmentEquipment(Base):
 
 
 class AlternativeDate(Base):
-    """A further possible date of a Geplant Termin; "Bestätigen" asks which date it is. Its own
-    start and end (WM-139) are both set or both empty; empty means the Termin's own times."""
+    """A further possible date of a Geplant Termin; "Bestätigen" asks which one it is. Its own
+    start and end (WM-139) are both set or both empty; empty means the Termin's own times. Several
+    may share a date, also the Termin's, as long as the times differ (own key, migration 0022)."""
 
     __tablename__ = "appointment_alternatives"
 
-    appointment_id: Mapped[int] = mapped_column(
-        ForeignKey("appointments.id", ondelete="CASCADE"), primary_key=True
-    )
-    date: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    appointment_id: Mapped[int] = mapped_column(ForeignKey("appointments.id", ondelete="CASCADE"), index=True)
+    date: Mapped[dt.date] = mapped_column(Date)
     start_time: Mapped[dt.time | None] = mapped_column(Time)
     end_time: Mapped[dt.time | None] = mapped_column(Time)
 
@@ -574,6 +575,11 @@ class AlternativeDate(Base):
             t.start_time,
             t.end_time,
         )
+
+    def slot(self, t: "Appointment") -> tuple[dt.date, dt.time | None, dt.time | None]:
+        """Date, start and end as it would take place: two alternatives are the same option, or one
+        is the Termin's own date, when these are equal."""
+        return (self.date, *self.times(t))
 
 
 # Calendar states of a Termin's event (`Appointment.calendar_state`).

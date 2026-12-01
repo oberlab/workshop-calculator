@@ -627,6 +627,13 @@ THEN = {
 }
 
 
+def _choice(value: str) -> dt.date | str | None:
+    """The "An welchem Tag?" value: "main", "alt-<id>" or (older forms) a date."""
+    if value == workflow.MAIN_CHOICE or value.startswith("alt-"):
+        return value
+    return workflow.parse_date(value, "Datum", [])
+
+
 @router.post("/planung/{course_id:int}", response_class=HTMLResponse)
 async def save_course(course_id: int, request: Request):
     """Save the form; then the next step if `dann` asks for one (the stage bar's main button)."""
@@ -642,9 +649,7 @@ async def save_course(course_id: int, request: Request):
             if t.stage not in (ABGESCHLOSSEN, ABGESAGT):
                 others = series.save(session, t, form, by, workflow.one(form, "umfang"))
             if then == "confirm":
-                workflow.confirm(
-                    session, t, workflow.parse_date(workflow.one(form, "chosen"), "Datum", []), by
-                )
+                workflow.confirm(session, t, _choice(workflow.one(form, "chosen")), by)
             elif then == "done":
                 workflow.mark_done(session, t, by)
             elif then == "final":

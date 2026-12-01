@@ -14,6 +14,12 @@
 {% if t.start_time %}{{ t.start_time.strftime("%H:%M") }}–{{ t.end_time.strftime("%H:%M") if t.end_time else "?" }}{% else %}ohne Uhrzeit{% endif %}
 {%- endmacro %}
 
+{# One line per alternative under the Termin's date and time (WM-139): "oder Mi 13.01." and its
+   times (its own, or else the Termin's). #}
+{% macro alt_times(a, t) -%}
+{% set start, end = a.times(t) %}{% if start %}{{ start.strftime("%H:%M") }}–{{ end.strftime("%H:%M") if end else "?" }}{% else %}ohne Uhrzeit{% endif %}
+{%- endmacro %}
+
 {% macro hint(row) -%}
 {% if row.top %}{{ ui.hint_badge(badge[row.top.level], row.top.text|truncate(60)) }}{% if row.hints|length > 1 %} <span class="muted small">+{{ row.hints|length - 1 }}</span>{% endif %}{% endif %}
 {%- endmacro %}
@@ -76,8 +82,8 @@
       <tr class="group-row"><th colspan="7" scope="colgroup">{{ label }} <span class="muted small">{{ rows|length }} Termin{{ "e" if rows|length != 1 }}</span></th></tr>
       {% for row in rows %}{% set t = row.t %}
       <tr>
-        <td class="nowrap mono">{{ t.date|day }}{% if t.alternatives %}<div class="muted small" title="{% for a in t.alternatives %}{{ a|alt_day(t) }}{{ "; " if not loop.last }}{% endfor %}">+ {{ t.alternatives|length }} Alternative{{ "n" if t.alternatives|length > 1 }}{% for a in t.alternatives if a.own_times(t) %}{% if loop.first %}, eigene Zeit{% endif %}{% endfor %}</div>{% endif %}</td>
-        <td class="nowrap mono">{{ when(t) }}</td>
+        <td class="nowrap mono">{{ t.date|day }}{% for a in t.alternatives %}<div class="alt-line muted small">oder {{ a.date|short_day }}</div>{% endfor %}</td>
+        <td class="nowrap mono">{{ when(t) }}{% for a in t.alternatives %}<div class="alt-line muted small">{{ alt_times(a, t) }}</div>{% endfor %}</td>
         <td><a href="/planung/{{ t.course_id }}?termin={{ t.id }}">{{ titles[t.id] }}</a>{% if t.context %}<div class="muted small">{{ t.context.name }}{% if t.class_age_text %} · {{ t.class_age_text }}{% endif %}</div>{% endif %}</td>
         <td>{{ t.place.name if t.place else "–" }}</td>
         <td>{{ team(t) }}</td>
@@ -94,7 +100,7 @@
         <h2 class="month-title" id="month-{{ loop.index }}">{{ label }} <span class="muted small">{{ rows|length }} Termin{{ "e" if rows|length != 1 }}</span></h2>
         <div class="cards">
           {% for row in rows %}{% set t = row.t %}
-          {% call ui.card(t.date, titles[t.id], [when(t), t.place.name if t.place else none, t.context.name if t.context else none], stage=t.stage|stage_key, href="/planung/" ~ t.course_id ~ "?termin=" ~ t.id) %}{{ ui.stage_pill(t.stage|stage_key, t.stage) }}{{ team(t) }}{{ hint(row) }}{% endcall %}
+          {% call ui.card(t.date, titles[t.id], [when(t), t.place.name if t.place else none, t.context.name if t.context else none], stage=t.stage|stage_key, href="/planung/" ~ t.course_id ~ "?termin=" ~ t.id) %}{% for a in t.alternatives %}<span class="alt-line">oder {{ a.date|short_day }} {{ alt_times(a, t) }}</span>{% endfor %}{{ ui.stage_pill(t.stage|stage_key, t.stage) }}{{ team(t) }}{{ hint(row) }}{% endcall %}
           {% endfor %}
         </div>
       </section>
