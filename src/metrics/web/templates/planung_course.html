@@ -559,9 +559,11 @@
       <p class="help">Kein Kalender eingerichtet (CALDAV_URL).</p>
       {% else %}
       {% if t.stage == "Geplant" %}
-        {% if t.calendar_uid and t.calendar_state == "outdated" %}<p class="help">Der Termin ist wieder geplant: sein Kalendereintrag wird abgesagt, sobald der Kalender erreichbar ist.</p>
-        {% elif t.calendar_uid %}<p class="help">Mit einem Kalendereintrag verknüpft; er bleibt unverändert, bis der Termin bestätigt ist.</p>
-        {% else %}<p class="help">Geplante Termine stehen nicht im Kalender. Nach „Bestätigen“ kann der Termin eingetragen werden{% if calendar.invitations %}; dann werden Kursleitung und Unterstützung eingeladen{% endif %}.</p>{% endif %}
+        {% if t.calendar_uid and calendar.responses and t.calendar_state == "outdated" %}<p class="help">Der Termin ist wieder geplant: sein Kalendereintrag wird abgesagt, sobald der Kalender erreichbar ist.</p>
+        {% elif t.calendar_uid and calendar.responses %}<p class="help">Mit einem Kalendereintrag mit Einladungen verknüpft; er bleibt unverändert, bis der Termin bestätigt ist.</p>
+        {% elif t.calendar_uid %}<p class="help">Steht als „Geplant“ im Kalender, ohne Einladungen. Mit „Bestätigen“ wird daraus der richtige Eintrag{% if calendar.invitations %}, und Kursleitung und Unterstützung werden eingeladen{% endif %}.</p>
+        {% elif calendar.has_times %}<p class="help">Kommt als „Geplant“ in den Kalender, ohne Einladungen.</p>
+        {% else %}<p class="help">Mit Datum, Beginn und Ende steht der Termin als „Geplant“ im Kalender, ohne Einladungen.</p>{% endif %}
       {% elif t.calendar_uid %}
         {% if t.calendar_state == "missing" %}<p class="help">Der Kalendereintrag ist verschwunden.</p>
         {% elif t.calendar_state == "outdated" %}<p class="help">Der Kalendereintrag weicht vom Termin ab. „Kalender aktualisieren“ übernimmt die Angaben des Termins{% if calendar.invitations %} und schickt den Eingeladenen eine Aktualisierung{% endif %}; sonst macht das der Kalenderabgleich innerhalb von 15 Minuten:</p>
@@ -572,6 +574,7 @@
           </table></div>
           {% endif %}
           {% if calendar.error %}<p class="help">{{ calendar.error }}</p>{% endif %}
+        {% elif t.calendar_state == "pending" %}<p class="help">Steht noch als „Geplant“ im Kalender. Der Kalenderabgleich macht spätestens in 15 Minuten den richtigen Eintrag daraus{% if calendar.invitations %} und lädt Kursleitung und Unterstützung ein{% endif %}; „In Kalender eintragen“ tut es sofort.</p>
         {% elif t.stage == "Abgesagt" %}<p class="help">Im Kalender abgesagt (nicht gelöscht).</p>
         {% else %}<p class="help">Steht im Kalender{% if t.calendar_checked_at %}, zuletzt geprüft {{ t.calendar_checked_at.astimezone(timezone).strftime("%d.%m. %H:%M") }}{% endif %}.</p>{% endif %}
       {% endif %}
@@ -579,8 +582,8 @@
       <form method="post" action="/planung/{{ course.id }}/aktion" class="action"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="action" value="calendar"><input type="hidden" name="termin" value="{{ t.id }}">
         {% if t.calendar_uid and t.calendar_state == "outdated" %}{{ ui.button("Kalender aktualisieren", type="submit") }}
-        {% elif t.calendar_uid and t.calendar_state != "missing" %}{{ ui.button("Im Kalender eingetragen", type="submit", kind="secondary", attrs={"disabled": true}) }}
-        {% else %}{{ ui.button("In Kalender eintragen", type="submit", kind="secondary", attrs={"disabled": none if calendar.has_times else true}) }}{% if not calendar.has_times %}<span class="help">Braucht Datum, Beginn und Ende.</span>{% endif %}{% endif %}
+        {% elif t.calendar_uid and t.calendar_state not in ("missing", "pending") %}{{ ui.button("Im Kalender eingetragen", type="submit", kind="secondary", attrs={"disabled": true}) }}
+        {% else %}{{ ui.button("In Kalender eintragen", type="submit", kind="secondary", attrs={"disabled": none if calendar.has_times else true}) }}{% if not calendar.has_times %}<span class="help">Braucht Datum, Beginn und Ende.</span>{% elif calendar.auto and not t.calendar_uid %}<span class="help">Sonst trägt der Kalenderabgleich ihn spätestens in 15 Minuten ein.</span>{% endif %}{% endif %}
       </form>
       {% endif %}
       {% if calendar.responses %}

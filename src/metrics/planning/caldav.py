@@ -13,30 +13,43 @@ to a person taken out of the team, and a cancellation to everyone when the event
 Responses (PARTSTAT) are read back by the check and shown on the course page; a decline becomes a
 Wichtig hint (rule "einladung-abgelehnt").
 
-Only Termine from Bestätigt on are in the calendar (Alex, 2026-11-13): a Geplant Termin has no
-event and invites nobody. A Termin that goes back to Geplant gets its event cancelled with a note
-(attendees get the cancellation, as for a cancelled Termin) and the link is dropped
-(`withdraw`; `workflow.back_to_planned` marks the event outdated, so a calendar that is down is
-retried by the check). A Geplant Termin linked to an event otherwise (created from an event on
-"Prüfen", or entered before this rule) keeps its event untouched until it is confirmed. When a
-withdrawn Termin is confirmed again, "In Kalender eintragen" creates a new event under a new UID
-rather than reviving the cancelled one: attendee calendars (Nextcloud, Thunderbird, Outlook) treat
-a re-sent cancelled UID differently (some drop it, some keep it struck through), while a new UID is
-a plain new invitation everywhere, and the cancelled event stays as the record.
+Blockers and automatic entry (WM-136, Alex 2026-12-01; replaces "only Bestätigt, only by a
+person" of 2026-11-13). The course calendar shows the whole plan:
+- A **Geplant** Termin with date, start and end (today or later) has a **blocker**: an event titled
+  "Geplant: …", `STATUS:TENTATIVE`, without organizer and attendees, so nobody is mailed however
+  often it changes, and never in the public calendar (`block`). It is created and kept up to date
+  right after a save and by the check; a missing blocker is simply created again.
+- When the Termin is **confirmed**, the same event becomes the real one (prefix gone, CONFIRMED,
+  attendees: the invitations go out). Not right after the save but with the next check run, so
+  corrections made just after confirming do not mail anyone twice: the save only marks the Termin
+  `CAL_PENDING`. "In Kalender eintragen" does it at once.
+- A Bestätigt Termin **without an event** is entered by the check, but only when it was confirmed
+  in the app (a Verlauf row of the stage change to Bestätigt, `auto_entry`): the Termine of the
+  Slack transfer and the legacy data have none, so the first run after the release sends no wave
+  of invitations. Those are entered by a person ("In Kalender eintragen", "Alle eintragen").
+- A Termin that goes **back to Geplant** gets its event cancelled with a note (attendees get the
+  cancellation, as for a cancelled Termin), the link is dropped (`withdraw`) and a new blocker under
+  a **new UID** takes its place. A later confirmation then never re-sends a UID the attendees saw
+  cancelled: attendee calendars (Nextcloud, Thunderbird, Outlook) treat that differently (some drop
+  it, some keep it struck through), while a new UID is a plain new invitation everywhere.
+  `workflow.back_to_planned` marks the event outdated, so a calendar that is down is retried.
+- An event **without attendees** is treated as a blocker while the Termin is Geplant (one linked on
+  "Prüfen" too); a Geplant Termin linked to an event **with** attendees (entered before 2026-11-13)
+  keeps it untouched until it is confirmed or goes through `withdraw`.
 
 When the calendar is written:
-- "In Kalender eintragen" (`enter`), only by a person, for a Bestätigt Termin.
-- After a save or stage change of a Termin that has an event (`push`): only when the event would
-  change, so a save without calendar-relevant changes sends nothing.
+- "In Kalender eintragen" (`enter`) by a person, for a Bestätigt Termin.
+- After a save or stage change (`push`): only when the event would change, so a save without
+  calendar-relevant changes sends nothing; a Geplant Termin without an event gets its blocker.
 - "Kalender aktualisieren" (`push` from the course page) after the course page showed what it
   would change (`preview`), e.g. when someone edited the event in the calendar.
 - By the check (`check`, scheduler job "calendar" every 15 minutes; Alex, 2026-11-13): an event
-  marked outdated (a push that failed because the calendar was down, a Termin back in Geplant, or
-  an event changed in the calendar) is brought up to date with the same rules as "Kalender
-  aktualisieren" (`push`: one update per Termin, SEQUENCE up, cancelled = STATUS:CANCELLED), with a
-  Verlauf row by "Kalenderabgleich (automatisch)". It never creates an event for a Termin that was
-  never entered (nor re-creates a missing one: that is a hint for a person) and never touches
-  events without a Termin.
+  that is outdated (a push that failed because the calendar was down, a Termin back in Geplant, an
+  event changed in the calendar, a pending invitation) is brought up to date with the same rules as
+  "Kalender aktualisieren" (`push`: one update per Termin, SEQUENCE up, cancelled =
+  STATUS:CANCELLED), with a Verlauf row by "Kalenderabgleich (automatisch)". It creates blockers
+  and enters Termine confirmed in the app (above); it never re-creates a missing real event (that
+  is a hint for a person) and never touches events without a Termin.
 Otherwise the check reads: it marks events as missing or outdated, stores the responses and lists
 future events without a Termin.
 
@@ -73,18 +86,21 @@ from metrics.db import (
     CAL_MISSING,
     CAL_OK,
     CAL_OUTDATED,
+    CAL_PENDING,
     GEPLANT,
     Appointment,
     CalendarOrphan,
     CalendarResponse,
     Course,
+    HistoryEntry,
     Person,
 )
 
 LOCAL = ZoneInfo("Europe/Berlin")
 TIMEOUT = 10
 LOOKAHEAD_DAYS = 400
-IN_CALENDAR = (BESTAETIGT,)  # stages that are entered and kept up to date (not Geplant: 2026-11-13)
+IN_CALENDAR = (BESTAETIGT,)  # stages with a real event (with invitations); Geplant has a blocker
+BLOCKER_PREFIX = "Geplant: "  # title of a Geplant Termin's blocker (WM-136)
 ORGANIZER_NAME = "Kursplanung"
 PRODID = "-//workshop-calculator//Planung//DE"
 LINK_LINE = "Planung: "  # depends on the address used, so it is not compared
@@ -442,16 +458,25 @@ def uninvited(t: Appointment) -> list[Person]:
 
 
 def expected_event(
-    t: Appointment, base: str, organizer: str | None, previous: Event | None = None, uid: str | None = None
+    t: Appointment,
+    base: str,
+    organizer: str | None,
+    previous: Event | None = None,
+    uid: str | None = None,
+    blocker: bool = False,
 ) -> Event | None:
     """The event the Termin should have; None without date, start and end.
 
     `previous` (the event as it is) keeps the answers of people who stay invited, unless the time
-    changed, and gives the sequence: one up when anything that matters changes.
+    changed, and gives the sequence: one up when anything that matters changes. `blocker`: the
+    Geplant form (WM-136): "Geplant: " title, tentative, no organizer and no attendees.
     """
     if not (t.date and t.start_time and t.end_time):
         return None
     status = {GEPLANT: "TENTATIVE", ABGESAGT: "CANCELLED"}.get(t.stage, "CONFIRMED")
+    if blocker:
+        organizer = None
+        status = "CANCELLED" if t.stage == ABGESAGT else "TENTATIVE"
     names = lambda role: ", ".join(p.short_name for p, r in _team(t) if r == role) or "–"  # noqa: E731
     lines = [
         f"Kontext: {t.context.name if t.context else '–'}",
@@ -468,9 +493,11 @@ def expected_event(
     place = t.place.name if t.place else None
     # The address too, so the entry leads there (calendar apps link it to a map).
     where = ", ".join(x for x in (place, t.place.address if t.place else None) if x) or None
+    if blocker:
+        lines.insert(0, "Noch nicht bestätigt: niemand ist eingeladen.")
     event = Event(
         uid=uid or t.calendar_uid or new_uid(t),
-        summary=" · ".join(x for x in (title, place) if x),
+        summary=(BLOCKER_PREFIX if blocker else "") + " · ".join(x for x in (title, place) if x),
         start=dt.datetime.combine(t.date, t.start_time),
         end=dt.datetime.combine(t.date, t.end_time),
         location=where,
@@ -500,6 +527,54 @@ def expected_event(
 
 def new_uid(t: Appointment) -> str:
     return f"zahlen-termin-{t.id}-{secrets.token_hex(4)}"
+
+
+def is_blocker(event: Event) -> bool:
+    """An event that invites nobody: while its Termin is Geplant, it is (or becomes) the blocker."""
+    return not event.attendees
+
+
+def _as_blocker(t: Appointment, actual: Event | None) -> bool:
+    """Whether the Termin's event takes the blocker form: Geplant (an event with attendees then
+    stays as it is, see `_push`), or Abgesagt while it still was a blocker."""
+    if t.stage == GEPLANT:
+        return True
+    return t.stage == ABGESAGT and actual is not None and actual.summary.startswith(BLOCKER_PREFIX)
+
+
+def _expected(t: Appointment, base: str, organizer: str | None, actual: Event | None) -> Event | None:
+    return expected_event(t, base, organizer, previous=actual, blocker=_as_blocker(t, actual))
+
+
+def wants_blocker(t: Appointment, today: dt.date | None = None) -> bool:
+    """A Geplant Termin with date, start and end gets a blocker (WM-136); with `today`, only from
+    that day on (the check and the pages pass it; a save of an older one updates what exists)."""
+    return (
+        t.stage == GEPLANT
+        and bool(t.date and t.start_time and t.end_time)
+        and (today is None or t.date >= today)
+    )
+
+
+def auto_entry(session: Session, t: Appointment) -> bool:
+    """A Bestätigt Termin confirmed in the app (a Verlauf row of the stage change to Bestätigt) is
+    entered by the check. The transferred and legacy Termine have none: a person enters them, so
+    the release sends no wave of invitations (WM-136)."""
+    if t.stage != BESTAETIGT or t.id is None:
+        return False
+    return (
+        session.scalar(
+            select(HistoryEntry.id)
+            .where(
+                HistoryEntry.table_name == Appointment.__tablename__,
+                HistoryEntry.row_id == t.id,
+                HistoryEntry.field == "stage",
+                HistoryEntry.new_value == BESTAETIGT,
+            )
+            .limit(1)
+        )
+        is not None
+    )
 
 
 def _description_lines(description: str | None) -> list[str]:
@@ -650,10 +725,17 @@ def push(
     base: str,
     by: str,
     current: tuple[Event, str | None] | None = None,
+    defer: bool = False,
 ) -> str | None:
-    """`_push` for the internal event, then the public one (`sync_public`); returns what happened."""
-    note = _push(session, calendar, t, base, by, current)
-    public = _public(session, t, by) if t.calendar_uid and t.stage != GEPLANT else None
+    """`_push` for the internal event, then the public one (`sync_public`); returns what happened.
+    `defer` (after a save on the pages): a blocker that would now invite people is left to the
+    next check run (`CAL_PENDING`), and so is the public event."""
+    note = _push(session, calendar, t, base, by, current, defer)
+    public = (
+        _public(session, t, by)
+        if t.calendar_uid and t.stage != GEPLANT and t.calendar_state != CAL_PENDING
+        else None
+    )
     return " ".join(x for x in (note, public) if x) or None
 
 
@@ -664,16 +746,16 @@ def _push(
     base: str,
     by: str,
     current: tuple[Event, str | None] | None = None,
+    defer: bool = False,
 ) -> str | None:
     """Bring the Termin's event up to date if it would change; returns what happened (or None).
 
-    A Bestätigt Termin updates its event; an Abgesagt one sets it to `STATUS:CANCELLED`; one that
-    went back to Geplant has its event cancelled and unlinked (`withdraw`). Nothing is sent when
-    nothing changes. The event is never deleted.
+    A Geplant Termin gets or updates its blocker (`_push_planned`); a Bestätigt Termin updates its
+    event, a blocker becoming the real one with the invitations; an Abgesagt one sets it to
+    `STATUS:CANCELLED`. Nothing is sent when nothing changes. The event is never deleted.
     """
-    if t.calendar_uid and t.stage == GEPLANT:
-        # Back in Geplant (`workflow.back_to_planned` marks the event outdated): cancel it.
-        return withdraw(session, calendar, t, by) if t.calendar_state == CAL_OUTDATED else None
+    if t.stage == GEPLANT:
+        return _push_planned(session, calendar, t, base, by, current)
     if not t.calendar_uid or t.stage not in (*IN_CALENDAR, ABGESAGT):
         return None
     current = current or calendar.get(t.calendar_uid)
@@ -686,7 +768,7 @@ def _push(
             else None
         )
     actual, etag = current
-    expected = expected_event(t, base, calendar.organizer, previous=actual)
+    expected = _expected(t, base, calendar.organizer, actual)
     if expected is None:  # times removed: the event keeps the last known time
         t.calendar_state = CAL_OUTDATED
         hints.refresh(session, [t.id])
@@ -696,16 +778,93 @@ def _push(
         t.calendar_state = CAL_OK
         hints.refresh(session, [t.id])
         return None
+    invites = is_blocker(actual) and bool(expected.attendees)
+    if invites and defer:
+        t.calendar_state = CAL_PENDING
+        hints.refresh(session, [t.id])
+        return PENDING_NOTE
     calendar.put(expected, etag=etag)
     t.calendar_state = CAL_OK
     what = ", ".join(what for what, _, _ in found)
-    reason = "im Kalender abgesagt" if expected.status == "CANCELLED" else f"Kalender aktualisiert ({what})"
+    if invites:
+        invited = ", ".join(a.name for a in expected.attendees)
+        reason = f"im Kalender bestätigt, eingeladen: {invited}"
+        note = f"Im Kalender bestätigt. Eingeladen: {invited}."
+    elif expected.status == "CANCELLED":
+        reason, note = "im Kalender abgesagt", "Kalendereintrag abgesagt."
+    else:
+        reason, note = f"Kalender aktualisiert ({what})", f"Kalender aktualisiert: {what}."
     _log(session, t, by, reason, t.calendar_uid)
     _store_responses(session, t, expected)
     hints.refresh(session, [t.id])
-    return (
-        "Kalendereintrag abgesagt." if expected.status == "CANCELLED" else f"Kalender aktualisiert: {what}."
-    )
+    return note
+
+
+PENDING_NOTE = (
+    "Kursleitung und Unterstützung werden mit dem nächsten Kalenderabgleich "
+    "(spätestens in 15 Minuten) eingeladen."
+)
+
+
+def _push_planned(
+    session: Session,
+    calendar: CalDavCalendar,
+    t: Appointment,
+    base: str,
+    by: str,
+    current: tuple[Event, str | None] | None = None,
+) -> str | None:
+    """A Geplant Termin: without an event it gets its blocker (`block`); a blocker is kept up to
+    date (created again if it went missing); an event with attendees is cancelled when the Termin
+    went back to Geplant (`withdraw`, marked outdated by `workflow.back_to_planned`) and otherwise
+    left as it is until the Termin is confirmed."""
+    if not t.calendar_uid:
+        return block(session, calendar, t, base, by)
+    current = current or calendar.get(t.calendar_uid)
+    if current is not None and not is_blocker(current[0]):
+        return withdraw(session, calendar, t, by, base) if t.calendar_state == CAL_OUTDATED else None
+    expected = expected_event(t, base, None, previous=current[0] if current else None, blocker=True)
+    if expected is None:  # times removed: the blocker keeps the last known time
+        t.calendar_state = CAL_OK
+        hints.refresh(session, [t.id])
+        return None
+    if current is None:
+        calendar.put(expected, create=True)
+        t.calendar_state = CAL_OK
+        _log(session, t, by, "als „Geplant“ wieder in den Kalender eingetragen (fehlte)", t.calendar_uid)
+        hints.refresh(session, [t.id])
+        return BLOCKED_NOTE
+    actual, etag = current
+    found = changes(expected, actual)
+    t.calendar_state = CAL_OK
+    if found:
+        calendar.put(expected, etag=etag)
+        what = ", ".join(what for what, _, _ in found)
+        _log(session, t, by, f"Kalender aktualisiert ({what})", t.calendar_uid)
+    hints.refresh(session, [t.id])
+    return f"Kalender aktualisiert: {what}." if found else None
+
+
+BLOCKED_NOTE = "Als „Geplant“ im Kalender eingetragen (ohne Einladungen)."
+
+
+def block(
+    session: Session,
+    calendar: CalDavCalendar,
+    t: Appointment,
+    base: str,
+    by: str,
+    today: dt.date | None = None,
+) -> str | None:
+    """Create the blocker of a Geplant Termin that has none (WM-136): no attendees, nobody mailed."""
+    if t.calendar_uid or not wants_blocker(t, today):
+        return None
+    uid = new_uid(t)
+    calendar.put(expected_event(t, base, None, uid=uid, blocker=True), create=True)
+    t.calendar_uid, t.calendar_state = uid, CAL_OK
+    _log(session, t, by, "als „Geplant“ in den Kalender eingetragen (ohne Einladungen)", uid)
+    hints.refresh(session, [t.id])
+    return BLOCKED_NOTE
 
 
 def _cancel(calendar: CalDavCalendar, t: Appointment, note: str) -> bool:
@@ -724,8 +883,8 @@ def _cancel(calendar: CalDavCalendar, t: Appointment, note: str) -> bool:
 def cancel_event(
     session: Session, calendar: CalDavCalendar, t: Appointment, base: str, by: str
 ) -> str | None:
-    """Before a Geplant Termin is deleted: its event is cancelled (attendees are told), not deleted;
-    so is its public one."""
+    """Before a Geplant Termin is deleted: its event (blocker or not) is cancelled (attendees are
+    told), not deleted; so is its public one."""
     public = _public(session, t, by)
     if not _cancel(calendar, t, "Termin gelöscht."):
         return public
@@ -733,9 +892,12 @@ def cancel_event(
     return " ".join(x for x in ("Kalendereintrag abgesagt.", public) if x)
 
 
-def withdraw(session: Session, calendar: CalDavCalendar, t: Appointment, by: str) -> str | None:
+def withdraw(
+    session: Session, calendar: CalDavCalendar, t: Appointment, by: str, base: str = ""
+) -> str | None:
     """A Termin back in Geplant: its event is cancelled with a note (attendees get the cancellation)
-    and unlinked, so a later "In Kalender eintragen" sends a fresh invitation under a new UID."""
+    and unlinked; a new blocker under a new UID takes its place, so a later confirmation invites
+    under a UID nobody saw cancelled."""
     uid = t.calendar_uid
     public = _public(session, t, by, public_uid(t))  # Geplant: the public event is cancelled too
     cancelled = _cancel(calendar, t, "Termin wieder in Planung (nicht bestätigt).")
@@ -753,16 +915,20 @@ def withdraw(session: Session, calendar: CalDavCalendar, t: Appointment, by: str
     )
     t.calendar_uid, t.calendar_state = None, None
     t.calendar_responses = []
+    try:
+        blocked = block(session, calendar, t, base, by)
+    except CalendarError:
+        blocked = None  # the check creates it later
     hints.refresh(session, [t.id])
     note = "Kalendereintrag abgesagt (wieder geplant)." if cancelled else None
-    return " ".join(x for x in (note, public) if x) or None
+    return " ".join(x for x in (note, blocked, public) if x) or None
 
 
 def preview(calendar: CalDavCalendar, t: Appointment, base: str) -> list[tuple[str, str, str]] | None:
     """What "Kalender aktualisieren" would change; None if there is no event to compare."""
     if not t.calendar_uid or (current := calendar.get(t.calendar_uid)) is None:
         return None
-    expected = expected_event(t, base, calendar.organizer, previous=current[0])
+    expected = _expected(t, base, calendar.organizer, current[0])
     return changes(expected, current[0]) if expected else None
 
 
@@ -807,6 +973,7 @@ class CheckResult:
     pushed: list[str] = field(default_factory=list)  # "Termin 12: Kalender aktualisiert: Termin."
     failed: list[str] = field(default_factory=list)
     public: list[str] = field(default_factory=list)  # changes in the public calendar
+    entered: list[str] = field(default_factory=list)  # new blockers and automatic entries (WM-136)
 
     def summary(self) -> str:
         text = (
@@ -817,6 +984,8 @@ class CheckResult:
             text += f"; pushed {len(self.pushed)}: " + " | ".join(self.pushed)
         if self.failed:
             text += f"; push failed {len(self.failed)}: " + " | ".join(self.failed)
+        if self.entered:
+            text += f"; entered {len(self.entered)}: " + " | ".join(self.entered)
         if self.public:
             text += f"; public calendar {len(self.public)}: " + " | ".join(self.public)
         return text
@@ -858,16 +1027,21 @@ def check(session: Session, calendar: CalDavCalendar, today: dt.date, base: str 
             actual = found[0] if found else None
         before = (t.calendar_state, [(r.email, r.partstat) for r in t.calendar_responses])
         result.checked += 1
-        if t.stage == GEPLANT:
-            # Outdated: back in Geplant, the event still to be cancelled (`withdraw`). Otherwise a
-            # Geplant Termin linked to an existing event (from "Prüfen", or entered before
-            # 2026-11-13) keeps it as it is until it is confirmed.
+        if t.stage == GEPLANT and actual is not None and not is_blocker(actual):
+            # An event with attendees: outdated = back in Geplant, still to be cancelled
+            # (`withdraw`); otherwise it stays as it is until the Termin is confirmed.
             result.outdated += t.calendar_state == CAL_OUTDATED
+        elif t.stage == GEPLANT:
+            # The blocker: created again when missing, updated when it differs (nobody is mailed).
+            expected = expected_event(t, base, None, previous=actual, blocker=True)
+            outdated = expected is not None and (actual is None or bool(changes(expected, actual)))
+            t.calendar_state = CAL_OUTDATED if outdated else CAL_OK
+            result.outdated += outdated
         elif actual is None:
             t.calendar_state = CAL_MISSING if t.stage != ABGESAGT else None
             result.missing += t.stage != ABGESAGT
         else:
-            expected = expected_event(t, base, calendar.organizer, previous=actual)
+            expected = _expected(t, base, calendar.organizer, actual)
             outdated = expected is None or bool(changes(expected, actual))
             t.calendar_state = CAL_OUTDATED if outdated else CAL_OK
             result.outdated += outdated
@@ -891,6 +1065,7 @@ def check(session: Session, calendar: CalDavCalendar, today: dt.date, base: str 
             result.pushed.append(f"Termin {t.id}: {note}")
 
     _check_public(session, [t for t in termine if t.id not in pushed_ids], today, result)
+    _enter_new(session, calendar, today, base, result)
 
     seen = {
         uid: e
@@ -914,6 +1089,38 @@ def check(session: Session, calendar: CalDavCalendar, today: dt.date, base: str 
     session.flush()
     hints.refresh(session, changed_ids)
     return result
+
+
+def _enter_new(
+    session: Session, calendar: CalDavCalendar, today: dt.date, base: str, result: CheckResult
+) -> None:
+    """The check's entries (WM-136): a blocker for each Geplant Termin with times and without an
+    event, and the event with invitations for each Bestätigt Termin confirmed in the app
+    (`auto_entry`) that has none. Today or later only."""
+    termine = session.scalars(
+        select(Appointment)
+        .where(
+            Appointment.calendar_uid.is_(None),
+            Appointment.stage.in_((GEPLANT, BESTAETIGT)),
+            Appointment.date >= today,
+            Appointment.start_time.is_not(None),
+            Appointment.end_time.is_not(None),
+        )
+        .order_by(Appointment.date, Appointment.start_time, Appointment.id)
+    ).all()
+    for t in termine:
+        try:
+            if t.stage == GEPLANT:
+                note = block(session, calendar, t, base, AUTOMATIC, today)
+            elif auto_entry(session, t):
+                note = enter(session, calendar, t, base, AUTOMATIC)
+            else:
+                continue
+        except CalendarError as error:
+            result.failed.append(f"Termin {t.id}: {error}")
+            continue
+        if note:
+            result.entered.append(f"Termin {t.id}: {note}")
 
 
 def _check_public(session: Session, termine: list[Appointment], today: dt.date, result: CheckResult) -> None:

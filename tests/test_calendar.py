@@ -4,6 +4,7 @@
 import datetime as dt
 import urllib.request
 from dataclasses import replace
+from urllib.parse import unquote
 
 import pytest
 import sqlalchemy as sa
@@ -14,6 +15,8 @@ from metrics.db import (
     CAL_MISSING,
     CAL_OK,
     CAL_OUTDATED,
+    CAL_PENDING,
+    Appointment,
     CalendarOrphan,
     CalendarResponse,
     HistoryEntry,
@@ -252,44 +255,102 @@ def test_check_finds_missing_outdated_answers_and_events_without_termin(world, f
     assert t.calendar_uid == uid and fake.event(uid) is not None and t.calendar_state == CAL_OK
 
 
-def test_geplant_is_not_in_the_calendar_and_going_back_cancels_the_event(world, fake, monkeypatch):
-    """Only Bestätigt Termine are in the calendar (Alex, 2026-11-13). Back to Geplant cancels the event
-    with a note and unlinks it; confirmed again, a new event under a new UID invites afresh."""
+def _post(client, t, **data):
+    """Save the course page of `t`; returns the decoded flash message of the redirect."""
+    response = client.post(f"/planung/{t.course_id}", data={**data, "termin": t.id}, follow_redirects=False)
+    assert response.status_code == 303, response.text
+    return unquote(response.headers["location"])
+
+
+def test_a_geplant_termin_has_a_blocker_that_becomes_the_invitation(world, fake, monkeypatch):
+    """WM-136 (Alex, 2026-12-01): a Geplant Termin with times stands in the calendar as "Geplant: …"
+    without anyone invited; confirmed, the same event becomes the invitation with the next check."""
     from tests.test_lists import _team
 
+    monkeypatch.setattr("metrics.web.planning.today", lambda: TODAY)
     db = world.db
     calendar = caldav.get_calendar()
-    planned = workflow.create(db, world.basics(), "Kim")
+    planned = workflow.create(db, world.basics(support=[str(world.lea.id)]), "Kim")
     with pytest.raises(caldav.CalendarError, match="Nur bestätigte Termine"):
         caldav.enter(db, calendar, planned, "", "Kim")
+    db.commit()
+    client = _team(monkeypatch)
+    data = {**{k: v[0] for k, v in world.basics().items()}, "support": [str(world.lea.id)]}
+    assert "Als „Geplant“ im Kalender eingetragen (ohne Einladungen)." in _post(client, planned, **data)
+    db.expire_all()
+    t = db.get(Appointment, planned.id)
+    uid = t.calendar_uid
+    blocker = fake.event(uid)
+    assert blocker.summary.startswith(caldav.BLOCKER_PREFIX) and blocker.status == "TENTATIVE"
+    assert (blocker.organizer, blocker.attendees) == (None, [])
+    assert _outbox(fake) == []
+    assert "Steht als „Geplant“ im Kalender, ohne Einladungen" in client.get(f"/planung/{t.course_id}").text
+
+    # A change moves the blocker; still nobody is mailed.
+    assert "Kalender aktualisiert: Termin" in _post(client, t, **(data | {"start_time": "10:00"}))
+    assert fake.event(uid).start.hour == 10 and _outbox(fake) == []
+
+    # Confirmed: no invitation yet (time for corrections); the page says when it comes.
+    message = _post(client, t, **(data | {"start_time": "10:00", "dann": "confirm"}))
+    assert caldav.PENDING_NOTE in message
+    db.expire_all()
+    t = db.get(Appointment, planned.id)
+    assert t.calendar_state == CAL_PENDING and fake.event(uid).status == "TENTATIVE" and _outbox(fake) == []
+    page = client.get(f"/planung/{t.course_id}").text
+    assert "Steht noch als „Geplant“ im Kalender" in page and "In Kalender eintragen" in page
+    assert not db.scalars(sa.select(StoredHint).where(StoredHint.appointment_id == t.id)).all()
+
+    # The check turns the same event into the invitation.
+    result = caldav.check(db, calendar, TODAY)
+    assert result.pushed == [f"Termin {t.id}: Im Kalender bestätigt. Eingeladen: Kim, Lea."]
+    event = fake.event(uid)
+    assert (event.status, event.organizer, event.summary) == ("CONFIRMED", ORGANIZER, blocker.summary[9:])
+    assert _outbox(fake) == [
+        ("REQUEST", "kim@example.org", "Einladung"),
+        ("REQUEST", "lea@example.org", "Einladung"),
+    ]
+    assert t.calendar_state == CAL_OK and t.calendar_uid == uid
+    assert caldav.check(db, calendar, TODAY).pushed == [] and _outbox(fake) == []
+
+
+def test_going_back_to_geplant_cancels_the_invitation_and_leaves_a_new_blocker(world, fake, monkeypatch):
+    """Back to Geplant cancels the event with a note and unlinks it; a new blocker under a new UID
+    takes its place, so confirming again never re-sends a UID the attendees saw cancelled."""
+    from tests.test_lists import _team
+
+    monkeypatch.setattr("metrics.web.planning.today", lambda: TODAY)
+    db = world.db
+    calendar = caldav.get_calendar()
     t = _confirmed(world, start_time="13:00", end_time="14:00")
     caldav.enter(db, calendar, t, "", "Kim")
     uid = t.calendar_uid
     db.commit()
     _outbox(fake)
     client = _team(monkeypatch)
-    page = client.get(f"/planung/{planned.course_id}").text
-    assert "Geplante Termine stehen nicht im Kalender" in page and "In Kalender eintragen" not in page
     response = client.post(
         f"/planung/{t.course_id}/aktion", data={"action": "back", "termin": t.id}, follow_redirects=False
     )
-    assert "Kalendereintrag%20abgesagt%20%28wieder%20geplant%29" in response.headers["location"]
+    assert "Kalendereintrag abgesagt (wieder geplant). Als „Geplant“ im Kalender eingetragen" in unquote(
+        response.headers["location"]
+    )
     event = fake.event(uid)
     assert event.status == "CANCELLED" and event.description.startswith("Termin wieder in Planung")
     assert _outbox(fake) == [("CANCEL", "kim@example.org", "Absage"), ("CANCEL", "lea@example.org", "Absage")]
     db.expire_all()
-    t = db.get(type(t), t.id)
-    assert (t.calendar_uid, t.calendar_state, t.calendar_responses) == (None, None, [])
+    t = db.get(Appointment, t.id)
+    assert t.calendar_uid not in (None, uid) and t.calendar_responses == []
+    blocker = fake.event(t.calendar_uid)
+    assert (blocker.status, blocker.attendees) == ("TENTATIVE", [])
     reasons = db.scalars(
         sa.select(HistoryEntry.reason).where(
             HistoryEntry.row_id == t.id, HistoryEntry.field == "calendar_uid"
         )
     ).all()
     assert "im Kalender abgesagt (zurück auf „Geplant“)" in reasons
-    # Confirmed again: a new event, a new invitation; the cancelled one stays.
+    # Confirmed again: the new blocker becomes the invitation; the cancelled event stays.
     workflow.confirm(db, t, None, "Kim")
-    caldav.enter(db, calendar, t, "", "Kim")
-    assert t.calendar_uid != uid and fake.event(uid).status == "CANCELLED"
+    assert caldav.enter(db, calendar, t, "", "Kim") == "Im Kalender bestätigt. Eingeladen: Kim, Lea."
+    assert fake.event(uid).status == "CANCELLED"
     assert [m[2] for m in _outbox(fake)] == ["Einladung", "Einladung"] and fake.deletes == 0
 
 
@@ -302,10 +363,100 @@ def test_back_to_geplant_while_the_calendar_is_down_is_pending(world, fake):
     assert t.calendar_state == CAL_OUTDATED
     stored = db.scalars(sa.select(StoredHint.text).where(StoredHint.appointment_id == t.id)).all()
     assert "Kalendereintrag noch nicht abgesagt (Termin wieder geplant)" in stored
-    # A Geplant Termin linked to an event otherwise keeps it untouched.
+
+
+def test_linked_events_of_geplant_termine(world, fake):
+    """A Geplant Termin linked to an event with attendees (entered before 2026-11-13) keeps it
+    untouched; one linked to an event without attendees (from "Prüfen") makes it its blocker; a
+    missing blocker is created again."""
+    db = world.db
+    calendar = caldav.get_calendar()
+    start = dt.datetime.combine(NEXT_WEEK, dt.time(13))
+    invited = Event(
+        "alt-1",
+        "Alter Eintrag",
+        start,
+        start + dt.timedelta(hours=1),
+        organizer=ORGANIZER,
+        attendees=[Attendee("kim@example.org", "Kim")],
+    )
+    fake.store("alt-1.ics", caldav.to_ics(invited))
+    fake.store("extern-1.ics", caldav.to_ics(Event("extern-1", "Ferienkurs", start, invited.end)))
+    old = workflow.create(db, world.basics(start_time="13:00", end_time="14:00"), "Kim")
+    linked = workflow.create(db, world.basics(start_time="13:00", end_time="14:00"), "Kim")
+    gone = workflow.create(db, world.basics(start_time="15:00", end_time="16:00"), "Kim")
+    old.calendar_uid, linked.calendar_uid, gone.calendar_uid = "alt-1", "extern-1", "weg-1"
+    for t in (old, linked, gone):
+        t.calendar_state = CAL_OK
+    db.flush()
+    _outbox(fake)
+    assert caldav.push(db, calendar, old, "", "Kim") is None
+    assert fake.event("alt-1") == invited
+    assert caldav.push(db, calendar, linked, "", "Kim").startswith("Kalender aktualisiert: ")
+    assert fake.event("extern-1").summary.startswith(caldav.BLOCKER_PREFIX)
+    assert caldav.push(db, calendar, gone, "", "Kim") == caldav.BLOCKED_NOTE
+    assert fake.event("weg-1").status == "TENTATIVE"
+    assert _outbox(fake) == [] and fake.deletes == 0
+    # The check finds nothing more to do.
+    result = caldav.check(db, calendar, TODAY)
+    assert (result.outdated, result.pushed, result.entered) == (0, [], [])
+
+
+def test_the_check_enters_what_was_confirmed_in_the_app_but_never_the_transferred_termine(world, fake):
+    """No invitation wave at the release (WM-136): the check enters a Bestätigt Termin only when it
+    was confirmed in the app (Verlauf row of the stage change); the transferred ones have none."""
+    db = world.db
+    calendar = caldav.get_calendar()
+    confirmed = _confirmed(world)
+    transferred = workflow.create(
+        db, world.basics(start_time="15:00", end_time="16:00", lead=world.sam.id), "Kim"
+    )
+    transferred.stage = workflow.BESTAETIGT  # as the Slack transfer stores it: no stage change
+    planned = workflow.create(db, world.basics(start_time="17:00", end_time="18:00"), "Kim")
+    db.flush()
+    result = caldav.check(db, calendar, TODAY)
+    assert result.entered == [
+        f"Termin {confirmed.id}: In den Kalender eingetragen. Eingeladen: Kim, Lea.",
+        f"Termin {planned.id}: {caldav.BLOCKED_NOTE}",
+    ]
+    assert "entered 2: Termin" in result.summary()
+    assert transferred.calendar_uid is None and not caldav.auto_entry(db, transferred)
+    assert _outbox(fake) == [
+        ("REQUEST", "kim@example.org", "Einladung"),
+        ("REQUEST", "lea@example.org", "Einladung"),
+    ]
+    by = db.scalars(
+        sa.select(HistoryEntry.changed_by).where(
+            HistoryEntry.row_id == confirmed.id, HistoryEntry.field == "calendar_uid"
+        )
+    ).all()
+    assert by == [caldav.AUTOMATIC]
+    again = caldav.check(db, calendar, TODAY)
+    assert (again.entered, again.pushed) == ([], []) and _outbox(fake) == []
+
+
+def test_a_cancelled_or_deleted_termin_cancels_its_blocker_without_mail(world, fake):
+    """Confirmed but cancelled before the check invited anyone: the blocker is cancelled, nobody
+    mailed. A deleted Geplant Termin cancels its blocker too."""
+    db = world.db
+    calendar = caldav.get_calendar()
+    t = workflow.create(db, world.basics(support=[str(world.lea.id)]), "Kim")
+    assert caldav.push(db, calendar, t, "", "Kim") == caldav.BLOCKED_NOTE
+    workflow.confirm(db, t, None, "Kim")
+    assert caldav.push(db, calendar, t, "", "Kim", defer=True) == caldav.PENDING_NOTE
+    workflow.cancel(db, t, "Schule geschlossen", "Kim")
+    assert caldav.push(db, calendar, t, "", "Kim") == "Kalendereintrag abgesagt."
+    event = fake.event(t.calendar_uid)
+    assert event.status == "CANCELLED" and event.summary.startswith(caldav.BLOCKER_PREFIX)
+    assert event.attendees == [] and "Abgesagt: Schule geschlossen" in event.description
     other = workflow.create(db, world.basics(start_time="13:00", end_time="14:00"), "Kim")
-    other.calendar_uid, other.calendar_state = t.calendar_uid + "-x", CAL_OK
-    assert caldav.push(db, calendar, other, "", "Kim") is None
+    caldav.push(db, calendar, other, "", "Kim")
+    assert caldav.cancel_event(db, calendar, other, "", "Kim") == "Kalendereintrag abgesagt."
+    assert fake.event(other.calendar_uid).status == "CANCELLED"
+    assert _outbox(fake) == [] and fake.deletes == 0
+    # No blocker once cancelled, nor for a day in the past.
+    assert not caldav.wants_blocker(t) and caldav.wants_blocker(other, NEXT_WEEK)
+    assert not caldav.wants_blocker(other, NEXT_WEEK + dt.timedelta(days=1))
 
 
 def test_deleting_a_planned_termin_cancels_its_event(world, fake, monkeypatch):
@@ -376,7 +527,7 @@ def test_course_page_enters_and_updates_the_calendar(world, fake, monkeypatch):
 def test_calendar_job_pushes_what_failed_while_the_calendar_was_down(world, fake, monkeypatch):
     """Calendar down: the change is saved and the event marked outdated; calendar back: the
     scheduler job updates it once, writes a Verlauf row and names it in job_runs. Nothing is
-    created for Termine never entered, nothing deleted, events without a Termin untouched."""
+    created for transferred Termine, nothing deleted, events without a Termin untouched."""
     from metrics.db import JobRun
     from tests.test_lists import _team
 
@@ -384,7 +535,8 @@ def test_calendar_job_pushes_what_failed_while_the_calendar_was_down(world, fake
     calendar = caldav.get_calendar()
     t = _confirmed(world)
     caldav.enter(db, calendar, t, "", "Kim")
-    never = _confirmed(world, start_time="15:00", end_time="16:00", lead=world.sam.id)  # not entered
+    never = workflow.create(db, world.basics(start_time="15:00", end_time="16:00", lead=world.sam.id), "Kim")
+    never.stage = workflow.BESTAETIGT  # as transferred from Slack: never entered automatically
     cancelled = _confirmed(world, start_time="17:00", end_time="18:00", lead=world.sam.id)
     caldav.enter(db, calendar, cancelled, "", "Kim")
     foreign = Event(
@@ -561,9 +713,11 @@ def test_public_event_goes_when_the_termin_goes_back_to_geplant(world, fake, pub
     uid = f"{t.calendar_uid}-oeffentlich"
     workflow.back_to_planned(db, t, "Kim")
     assert caldav.push(db, calendar, t, "", "Kim") == (
-        "Kalendereintrag abgesagt (wieder geplant). Im öffentlichen Kalender abgesagt."
+        f"Kalendereintrag abgesagt (wieder geplant). {caldav.BLOCKED_NOTE} Im öffentlichen Kalender abgesagt."
     )
-    assert public.event(uid).status == "CANCELLED" and t.calendar_uid is None
+    assert public.event(uid).status == "CANCELLED"
+    # The new blocker is never public.
+    assert t.calendar_uid is not None and public.event(f"{t.calendar_uid}-oeffentlich") is None
 
 
 def test_only_marked_contexts_and_a_down_public_calendar_never_stops_the_internal_one(world, fake, public):

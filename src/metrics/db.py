@@ -554,6 +554,8 @@ class AlternativeDate(Base):
 
 # Calendar states of a Termin's event (`Appointment.calendar_state`).
 CAL_OK, CAL_MISSING, CAL_OUTDATED = "ok", "missing", "outdated"
+# Confirmed, its blocker still to become the real event with invitations at the next check (WM-136).
+CAL_PENDING = "pending"
 
 
 class CalendarResponse(Base):

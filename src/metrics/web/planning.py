@@ -35,7 +35,7 @@ from urllib.parse import parse_qs, quote, urlencode
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, object_session, selectinload
 
 from metrics import contacts, courses, equipment, hints, lists
 from metrics.db import (
@@ -706,17 +706,20 @@ async def course_action(course_id: int, request: Request):
 
 
 def _calendar_after(request: Request, session: Session, t: Appointment, by: str) -> str | None:
-    """After a committed change: bring the Termin's event up to date (only if it changes). A calendar
-    that is down never loses the change: the event is marked outdated and the hint says so."""
+    """After a committed change: bring the Termin's event up to date (only if it changes), or give a
+    Geplant Termin its blocker. Invitations of a just-confirmed Termin wait for the next check
+    (`defer`, WM-136). A calendar that is down never loses the change: the event is marked outdated
+    and the hint says so (a missing blocker is simply created by the check)."""
     calendar = caldav.get_calendar()
-    if calendar is None or not t.calendar_uid:
+    if calendar is None or not (t.calendar_uid or caldav.wants_blocker(t, today())):
         return None
     try:
-        note = caldav.push(session, calendar, t, public_base(request), by)
+        note = caldav.push(session, calendar, t, public_base(request), by, defer=True)
     except caldav.CalendarError as error:
         session.rollback()
         t = session.get(Appointment, t.id)
-        t.calendar_state = CAL_OUTDATED
+        if t.calendar_uid:
+            t.calendar_state = CAL_OUTDATED
         hints.refresh(session, [t.id])
         note = f"Kalender nicht aktualisiert: {error}"
     session.commit()
@@ -890,6 +893,15 @@ def calendar_context(request: Request, t: Appointment) -> dict:
         "error": None,
         "has_times": bool(t.date and t.start_time and t.end_time),
         "stages": caldav.IN_CALENDAR,
+        # Entered by the check within 15 minutes (WM-136): confirmed in the app, or a pending blocker.
+        "auto": bool(
+            t.id
+            and calendar
+            and (
+                t.calendar_state == "pending"
+                or (not t.calendar_uid and caldav.auto_entry(object_session(t), t))
+            )
+        ),
         # The public calendar (WM-110): only when it is set up and the context asks for it.
         "public": bool(calendar and caldav.get_public_calendar() and t.context and t.context.public_calendar),
     }
