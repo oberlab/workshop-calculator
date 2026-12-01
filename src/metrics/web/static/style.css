@@ -954,8 +954,28 @@ table.changes thead th { color: var(--text-muted); font-weight: 700; }
 
 /* ---- Planning: course list and course page (WM-110) ----------------------------------------- */
 
-.week + .week { margin-top: 22px; }
-.week-title { font-size: 1rem; margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.week-title, .month-title { font-size: 1rem; margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+/* The course list is one table for all months (WM-137), so the columns line up; a month is a heading row.
+   Fixed widths keep the columns the same in every tab; Kurs takes the rest, a long hint wraps. */
+.course-rows { table-layout: fixed; min-width: 860px; }
+.course-rows th:nth-child(1) { width: 8.5rem; }
+.course-rows th:nth-child(2) { width: 7.5rem; }
+.course-rows th:nth-child(4) { width: 14%; }
+.course-rows th:nth-child(5) { width: 10%; }
+.course-rows th:nth-child(6) { width: 8rem; }
+.course-rows th:nth-child(7) { width: 21%; }
+.course-rows .hint-badge, .course-cards .hint-badge { white-space: normal; }
+.tab-panel > .help { margin-bottom: 10px; }
+.table .group-row th {
+  padding: 16px 8px 6px;
+  font: 700 1rem var(--heading);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
+}
+.table tbody tr.group-row:first-child th { padding-top: 6px; }
+.table tbody tr.group-row:hover { background: none; }
+.month + .month { margin-top: 22px; }
 .course-cards { display: none; }
 .team-names { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 @media (max-width: 640px) {

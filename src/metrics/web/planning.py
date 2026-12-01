@@ -65,7 +65,7 @@ from metrics.instance import get_instance
 from metrics.planning import caldav, corrections, series, workflow, workload
 from metrics.planning.lanes import LEAD, SUPPORT
 from metrics.planning.workflow import FormError
-from metrics.web.common import TIMEZONE, current_login, page, public_base, today
+from metrics.web.common import MONTHS, TIMEZONE, current_login, page, public_base, today
 from metrics.web.lists import picker_context
 
 router = APIRouter()
@@ -195,18 +195,15 @@ def _stages(tab: str) -> tuple[str, ...]:
     return {OPEN: workflow.OPEN_STAGES, ALL: NOT_CANCELLED}.get(tab, (tab,))
 
 
-def week_label(day: dt.date | None) -> str:
-    if day is None:
-        return "Ohne Datum"
-    monday = day - dt.timedelta(days=day.weekday())
-    sunday = monday + dt.timedelta(days=6)
-    return f"KW {day.isocalendar().week} · {monday:%d.%m.}–{sunday:%d.%m.%Y}"
+def month_label(day: dt.date | None) -> str:
+    return f"{MONTHS[day.month - 1]} {day.year}" if day else "Ohne Datum"
 
 
-def by_week(rows: list[Row]) -> list[tuple[str, list[Row]]]:
+def by_month(rows: list[Row]) -> list[tuple[str, list[Row]]]:
+    """Rows in runs of the same month (the list is sorted by date); the week is left to Kalender and Team."""
     groups: list[tuple[str, list[Row]]] = []
     for row in rows:
-        label = week_label(row.t.date)
+        label = month_label(row.t.date)
         if groups and groups[-1][0] == label:
             groups[-1][1].append(row)
         else:
@@ -262,7 +259,7 @@ def course_list(request: Request):
                 "tab": tab,
                 "tab_label": dict(TABS)[tab],
                 "tabs": tabs,
-                "groups": by_week(rows),
+                "groups": by_month(rows),
                 "shown": len(rows),
                 "total": counts.get(tab, 0),
                 "limit": LIMIT,

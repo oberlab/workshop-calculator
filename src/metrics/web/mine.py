@@ -20,16 +20,12 @@ from metrics import auth, hints
 from metrics.db import Appointment, get_sessionmaker
 from metrics.planning import after, mine, workflow
 from metrics.planning.workflow import FormError
-from metrics.web.common import current_login, page, today
+from metrics.web.common import MONTHS, current_login, page, today
 from metrics.web.planning import _form, _me, _municipalities
 
 router = APIRouter()
 
 WEEKDAYS = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
-MONTHS = [
-    "Januar", "Februar", "März", "April", "Mai", "Juni",
-    "Juli", "August", "September", "Oktober", "November", "Dezember",
-]  # fmt: skip
 
 
 def long_date(day: dt.date) -> str:
