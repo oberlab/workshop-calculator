@@ -41,7 +41,7 @@
   <li>Die App speichert beim Besuch der öffentlichen Seiten nichts über die Besucherinnen und Besucher in ihrer Datenbank.</li>
   <li>Um zu viele Anfragen abzuwehren, zählt die App Anfragen je IP-Adresse (Anmeldung: Zeitfenster von {{ f.login_window }}, Daten der Übersicht: Zeitfenster von {{ f.data_window }}). Die Adresse liegt dafür nur im Arbeitsspeicher, wird nie in die Datenbank oder eine Datei geschrieben und ist nach einem Neustart der App weg.</li>
   <li>Das Zugriffsprotokoll der App enthält Methode, Pfad und Statuscode einer Anfrage, aber keine IP-Adressen und keine Abfrageparameter.</li>
-  <li><strong>Hosting:</strong> {{ legal.value(privacy.hosting, "Hoster und Standort des Servers", "hosting") }} Der vorgeschaltete Webserver beim Hoster führt ein eigenes Protokoll.</li>
+  <li><strong>Hosting:</strong> {{ legal.value(privacy.hosting, "Hoster und Standort des Servers", "hosting") }} Der vorgeschaltete Webserver führt ein eigenes Protokoll.</li>
 </ul>
 <p>Die Seiten laden keine Inhalte von fremden Servern (Schriften und Skripte kommen von der App selbst), und es gibt keine Werbung, kein Tracking und keine Statistikdienste.</p>
 {% endcall %}
