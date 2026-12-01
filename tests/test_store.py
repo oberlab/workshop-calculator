@@ -224,3 +224,35 @@ def test_migration_0019_adds_an_empty_course_creator_and_takes_it_back(pg_server
     alembic_downgrade(url, "0018")
     assert "created_by_id" not in columns()
     engine.dispose()
+
+
+def test_migration_0020_adds_empty_alternative_times_and_takes_them_back(pg_server):
+    """WM-139: existing alternative dates keep no times of their own (they take the Termin's); the
+    downgrade drops the columns and keeps the dates."""
+    url = pg_server.create_database()
+    alembic_upgrade(url, "0019")
+    engine = sa.create_engine(url)
+    with engine.begin() as conn:
+        course = conn.execute(sa.text("INSERT INTO courses (target_group) VALUES ('Unbekannt') RETURNING id"))
+        termin = conn.execute(
+            sa.text("INSERT INTO appointments (course_id, stage) VALUES (:c, 'Geplant') RETURNING id"),
+            {"c": course.scalar_one()},
+        ).scalar_one()
+        conn.execute(
+            sa.text("INSERT INTO appointment_alternatives (appointment_id, date) VALUES (:t, '2027-01-12')"),
+            {"t": termin},
+        )
+    alembic_upgrade(url, "0020")
+
+    def columns() -> set[str]:
+        return {c["name"] for c in sa.inspect(engine).get_columns("appointment_alternatives")}
+
+    assert {"start_time", "end_time"} <= columns()
+    with engine.connect() as conn:
+        row = conn.execute(sa.text("SELECT date, start_time, end_time FROM appointment_alternatives")).one()
+    assert tuple(row) == (date(2027, 1, 12), None, None)
+    alembic_downgrade(url, "0019")
+    assert not {"start_time", "end_time"} & columns()
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM appointment_alternatives")).scalar_one() == 1
+    engine.dispose()

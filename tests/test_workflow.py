@@ -123,6 +123,45 @@ def test_confirm_picks_one_of_the_alternative_dates(world):
     assert t.alternatives == []
 
 
+def test_alternative_dates_have_their_own_times(world):
+    """WM-139 (Alex, 2026-12-01): an alternative date can have its own start and end (empty: the
+    Termin's); confirming it brings them along, with Verlauf rows."""
+    db = world.db
+    later, other = NEXT_WEEK + dt.timedelta(days=7), NEXT_WEEK + dt.timedelta(days=8)
+
+    def alternatives(start, end):
+        return world.basics(
+            alt_date=[later.isoformat(), other.isoformat()], alt_start=[start, ""], alt_end=[end, ""]
+        )
+
+    for start, end, message in (
+        ("14:00", "", "Beginn und Ende angeben oder beide leer lassen"),
+        ("14:00", "13:00", "Ende: muss nach dem Beginn liegen"),
+        ("14:00", "25:00", "Ende: keine gültige Uhrzeit"),
+    ):
+        errors: list[str] = []
+        workflow.parse_alternatives(alternatives(start, end), NEXT_WEEK, errors)
+        assert errors == [f"Alternativdatum {later:%d.%m.%Y}{', ' if 'Ende:' in message else ': '}{message}"]
+    t = workflow.create(db, alternatives("14:00", "16:30"), "Kim")
+    own, plain = t.alternatives
+    assert (own.start_time, own.end_time, plain.start_time) == (dt.time(14), dt.time(16, 30), None)
+    assert plain.times(t) == (dt.time(9), dt.time(11, 15))
+    shown = [h.new_value for h in _history(db, t) if h.field == "alternatives"]
+    assert shown == [f"{later:%d.%m.%Y} 14:00–16:30, {other:%d.%m.%Y}"]
+
+    workflow.confirm(db, t, later, "Kim")
+    assert (t.stage, t.date, t.start_time, t.end_time) == (BESTAETIGT, later, dt.time(14), dt.time(16, 30))
+    assert str(t.duration_hours) == "2.5"
+    rows = {(h.field, h.old_value, h.new_value) for h in _history(db, t)}
+    assert {
+        ("date", f"{NEXT_WEEK:%d.%m.%Y}", f"{later:%d.%m.%Y}"),
+        ("start_time", "09:00", "14:00"),
+        ("end_time", "11:15", "16:30"),
+        ("duration_hours", "2,25", "2,5"),
+        ("alternatives", f"{NEXT_WEEK:%d.%m.%Y}, {other:%d.%m.%Y}", None),
+    } <= rows
+
+
 def test_cancel_only_confirmed_with_a_reason_and_delete_only_planned(world):
     db = world.db
     t = workflow.create(db, world.basics(), "Kim")

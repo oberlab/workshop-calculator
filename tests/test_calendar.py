@@ -823,6 +823,45 @@ def test_alternative_dates_get_blockers_until_one_date_is_chosen(world, fake, mo
     assert _outbox(fake) == [("REQUEST", "kim@example.org", "Einladung")]
 
 
+def test_an_alternative_with_its_own_times_blocks_those_times(world, fake):
+    """WM-139 (Alex, 2026-12-01): an alternative date with its own start and end stands in the
+    calendar at those times; one without keeps the Termin's (and follows them). Chosen, the Termin
+    takes that date and those times, and the check moves the real event there."""
+    db = world.db
+    calendar = caldav.get_calendar()
+    own, plain = NEXT_WEEK + dt.timedelta(days=1), NEXT_WEEK + dt.timedelta(days=2)
+    form = world.basics(
+        alt_date=[own.isoformat(), plain.isoformat()], alt_start=["14:00", ""], alt_end=["17:00", ""]
+    )
+    t = workflow.create(db, form, "Kim")
+    caldav.push(db, calendar, t, "", "Kim")
+    own_uid, plain_uid = (caldav.alt_uid(t.calendar_uid, d) for d in (own, plain))
+    at = lambda uid: (fake.event(uid).start, fake.event(uid).end)  # noqa: E731
+    assert at(own_uid) == (dt.datetime.combine(own, dt.time(14)), dt.datetime.combine(own, dt.time(17)))
+    assert at(plain_uid) == (
+        dt.datetime.combine(plain, dt.time(9)),
+        dt.datetime.combine(plain, dt.time(11, 15)),
+    )
+    # A new time of the Termin moves only the alternative without times of its own.
+    workflow.save(db, t, form | {"start_time": ["10:00"]}, "Kim")
+    caldav.push(db, calendar, t, "", "Kim")
+    assert at(own_uid)[0].hour == 14 and at(plain_uid)[0].hour == 10
+    # Its own times changed: the blocker follows.
+    workflow.save(db, t, form | {"alt_start": ["15:00", ""]}, "Kim")
+    caldav.push(db, calendar, t, "", "Kim")
+    assert at(own_uid)[0].hour == 15 and fake.event(own_uid).attendees == []
+
+    workflow.confirm(db, t, own, "Kim")
+    assert (t.date, t.start_time, t.end_time) == (own, dt.time(15), dt.time(17))
+    caldav.push(db, calendar, t, "", "Kim", defer=True)
+    caldav.check(db, calendar, TODAY)
+    assert at(t.calendar_uid) == (
+        dt.datetime.combine(own, dt.time(15)),
+        dt.datetime.combine(own, dt.time(17)),
+    )
+    assert {fake.event(own_uid).status, fake.event(plain_uid).status} == {"CANCELLED"} and fake.deletes == 0
+
+
 def test_deleting_a_geplant_termin_cancels_its_alternative_blockers(world, fake):
     db = world.db
     calendar = caldav.get_calendar()

@@ -42,12 +42,26 @@ if (form) {
     input.type = "date";
     input.name = "alt_date";
     input.setAttribute("aria-label", "Alternativdatum");
+    // Own start and end (WM-139); left empty, the Termin's times apply.
+    const [start, end] = [
+      ["alt_start", "Beginn am Alternativdatum"],
+      ["alt_end", "Ende am Alternativdatum"],
+    ].map(([name, label]) => {
+      const time = document.createElement("input");
+      time.type = "time";
+      time.name = name;
+      time.setAttribute("aria-label", label);
+      return time;
+    });
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "link-button";
     remove.dataset.remove = "";
     remove.textContent = "entfernen";
-    row.append(input, " ", remove);
+    const times = document.createElement("span");
+    times.className = "alt-times";
+    times.append(start, "–", end);
+    row.append(input, " ", times, " ", remove);
     addAlternative.before(row);
     input.focus();
   });

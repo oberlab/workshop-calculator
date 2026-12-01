@@ -88,6 +88,7 @@ from metrics.db import (
     CAL_OUTDATED,
     CAL_PENDING,
     GEPLANT,
+    AlternativeDate,
     Appointment,
     CalendarOrphan,
     CalendarResponse,
@@ -861,7 +862,8 @@ def _push_main_blocker(
 BLOCKED_NOTE = "Als „Geplant“ im Kalender eingetragen (ohne Einladungen)."
 
 # --- Blockers of the alternative dates (WM-136, Alex 2026-12-01) ----------------------------------
-# Each alternative date of a Geplant Termin gets its own blocker at the Termin's times, under a UID
+# Each alternative date of a Geplant Termin gets its own blocker at its own times or else the
+# Termin's (WM-139), under a UID
 # derived from the Termin's (no column of its own): "<uid>-alternativ-YYYYMMDD". Saves create and
 # update them; the check cancels the ones no longer wanted (alternative removed, Termin confirmed,
 # cancelled), since only its listing shows which exist. Never deleted, nobody invited.
@@ -874,15 +876,18 @@ def alt_uid(uid: str, day: dt.date) -> str:
     return f"{uid}{ALT_INFIX}{day:%Y%m%d}"
 
 
-def _alt_event(t: Appointment, base: str, day: dt.date, uid: str, previous: Event | None) -> Event | None:
+def _alt_event(
+    t: Appointment, base: str, a: AlternativeDate, uid: str, previous: Event | None
+) -> Event | None:
     main = expected_event(t, base, None, previous=None, uid=uid, blocker=True)
     if main is None:
         return None
+    start, end = a.times(t)
     event = replace(
         main,
         summary=ALT_PREFIX + main.summary.removeprefix(BLOCKER_PREFIX),
-        start=dt.datetime.combine(day, t.start_time),
-        end=dt.datetime.combine(day, t.end_time),
+        start=dt.datetime.combine(a.date, start),
+        end=dt.datetime.combine(a.date, end),
         description="\n".join(
             [f"Alternativdatum zu {t.date:%d.%m.%Y}; noch nicht entschieden.", *main.description.splitlines()]
         ),
@@ -892,11 +897,11 @@ def _alt_event(t: Appointment, base: str, day: dt.date, uid: str, previous: Even
     return event
 
 
-def _wanted_alternatives(t: Appointment, today: dt.date | None) -> dict[str, dt.date]:
+def _wanted_alternatives(t: Appointment, today: dt.date | None) -> dict[str, AlternativeDate]:
     if not (t.calendar_uid and wants_blocker(t)):
         return {}
     return {
-        alt_uid(t.calendar_uid, a.date): a.date
+        alt_uid(t.calendar_uid, a.date): a
         for a in t.alternatives
         if a.date != t.date and (today is None or a.date >= today)
     }
@@ -917,10 +922,11 @@ def sync_alternatives(
         return None
     wanted = _wanted_alternatives(t, today)
     entered = updated = cancelled = 0
-    for uid, day in wanted.items():
+    for uid, a in wanted.items():
+        day = a.date
         current = calendar.get(uid)  # not from `listed`: a push of this run may have just written it
         actual, etag = current if current else (None, None)
-        expected = _alt_event(t, base, day, uid, actual)
+        expected = _alt_event(t, base, a, uid, actual)
         if actual is None:
             calendar.put(expected, create=True)
             _log(
