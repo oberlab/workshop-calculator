@@ -31,7 +31,7 @@ from urllib.parse import parse_qs, quote, urlencode
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from metrics import contacts, equipment, hints, lists
+from metrics import charts, contacts, equipment, hints, lists
 from metrics.db import CONFIRMED, MERGED, PROPOSED, Contact, get_sessionmaker, split_name
 from metrics.instance import get_instance
 from metrics.web import sessions
@@ -168,6 +168,7 @@ def _list_page(
                 "rows": [(item, current.get(item.id)) for item in equipment.choices(session, current)],
                 "text": equipment.text(entry.equipment),
             }
+        categories = lists.categories(session) if kind is lists.FORMATS else []
         status_counts = lists.counts_by_status(session, kind)
         proposed = lists.proposed_counts(session)
         merge_picker = None
@@ -205,7 +206,10 @@ def _list_page(
             "merge_picker": merge_picker,
             "entries": entries,
             "describe": {e.id: lists.describe(e, types) for e in entries},
-            "labels": {e.id: lists.full_label(e) for e in entries},
+            # Formate shows the category in a column of its own, as a tag in its chart colour (WM-162).
+            "labels": {
+                e.id: lists.format_name(e) if kind is lists.FORMATS else lists.full_label(e) for e in entries
+            },
             "usage": used,
             "problems": problems,
             "query": query,
@@ -223,7 +227,10 @@ def _list_page(
             "fields_new": _fields(kind, True),
             "fields_edit": _fields(kind, False),
             "school_types": types,
-            "categories": lists.categories(session) if kind is lists.FORMATS else [],
+            "categories": categories,
+            "category_colors": instance.theme.chart_color_slots(
+                charts.category_order(instance.theme, set(categories))
+            ),
             "field_labels": FIELD_LABELS,
             "admin": login.admin,
             # Admins see who is logged in on the Personen page (moved from the review page, WM-110).

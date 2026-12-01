@@ -93,6 +93,23 @@ class Theme:
                 n += 1
         return colors
 
+    def chart_colors(self) -> list[str]:
+        """Every colour a chart series can take, once each: the palette, then category colours outside
+        it. theme.css numbers them (`.chart-color-<i>`), so a page can show a category in its chart colour."""
+        colors: list[str] = []
+        for color in [*self.palette, *self.category_colors.values()]:
+            if color.lower() not in (c.lower() for c in colors):
+                colors.append(color)
+        return colors
+
+    def chart_color_slots(self, categories: list[str]) -> dict[str, int]:
+        """The `chart_colors` index of each category, as `colors_for` colours it in the charts."""
+        lowered = [c.lower() for c in self.chart_colors()]
+        return {
+            c: lowered.index(color.lower())
+            for c, color in zip(categories, self.colors_for(categories), strict=True)
+        }
+
 
 @dataclass(frozen=True)
 class NameMappings:

@@ -124,11 +124,16 @@ def label(entry) -> str:
     """How an entry is named everywhere: a format with its category, a person by the short name
     (display name or first name; the full name is `full_label`, for the Personen page)."""
     if isinstance(entry, Format):
-        name = entry.name or "(ohne Kursname)"
+        name = format_name(entry)
         return f"{name} ({entry.category})" if entry.category else name
     if isinstance(entry, Person):
         return entry.short_name
     return entry.name
+
+
+def format_name(entry: Format) -> str:
+    """A format's course name without its category (the Formate list shows the category apart)."""
+    return entry.name or "(ohne Kursname)"
 
 
 def full_label(entry) -> str:

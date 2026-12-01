@@ -39,7 +39,11 @@ def theme_css_text(theme: Theme) -> str:
     # A key like accent_ink becomes --color-accent-ink.
     lines = [f"  --color-{name.replace('_', '-')}: {value};" for name, value in theme.colors.items()]
     lines += [f"  --font-heading: {theme.heading_font};", f"  --font-body: {theme.body_font};"]
-    return "\n".join([*faces, ":root {", *lines, "}", ""])
+    # The chart colours as classes, for a category tag in the colour its charts give it (WM-162).
+    chart = [
+        f".chart-color-{i} {{ --chart-color: {color}; }}" for i, color in enumerate(theme.chart_colors())
+    ]
+    return "\n".join([*faces, ":root {", *lines, "}", *chart, ""])
 
 
 @router.get("/theme.css")

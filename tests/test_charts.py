@@ -3,6 +3,7 @@ from datetime import date
 
 from metrics import analytics, charts
 from metrics.instance import load_theme
+from metrics.web.theme import theme_css_text
 
 
 def segments(bin_name):
@@ -74,6 +75,24 @@ def test_without_a_configured_palette_colours_follow_the_position(instance):
         palette_configured=False,
     )
     assert theme.colors_for(["Code", "Kunst", "Musik"]) == ["#00a4c4", "#222222", "#333333"]
+
+
+def test_a_category_tag_takes_its_chart_colour(instance):
+    # theme.css numbers every chart colour once; a category's slot points at the colour the charts give it.
+    theme = replace(
+        instance.theme,
+        category_colors={"Code": "#00A4C4", "Kunst": "#123456"},
+        palette=["#00a4c4", "#c7326c", "#fabb3a"],
+        palette_configured=True,
+    )
+    assert theme.chart_colors() == ["#00a4c4", "#c7326c", "#fabb3a", "#123456"]
+    slots = theme.chart_color_slots(["Code", "Engineering", "Kunst", "Science"])
+    assert slots == {"Code": 0, "Engineering": 1, "Kunst": 3, "Science": 2}
+    css = theme_css_text(theme)
+    assert (
+        ".chart-color-0 { --chart-color: #00a4c4; }" in css
+        and ".chart-color-3 { --chart-color: #123456; }" in css
+    )
 
 
 def test_palette_flag_follows_the_tokens(tmp_path):
