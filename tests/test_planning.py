@@ -14,12 +14,14 @@ from metrics.db import (
     DURCHGEFUEHRT,
     GEPLANT,
     Appointment,
+    Course,
     HintDecision,
     HistoryEntry,
 )
 from metrics.planning import workflow
 from metrics.web.common import MONTHS, today
 from tests.test_lists import _admin, _team
+from tests.test_mine import _as
 from tests.test_workflow import World, form
 
 DAY = today() + dt.timedelta(days=7)
@@ -257,3 +259,27 @@ def test_participants_form_in_geplant(world, monkeypatch):
 
 def test_form_helper():
     assert form(a=1, b=["x", "y"], c=None) == {"a": ["1"], "b": ["x", "y"]}
+
+
+def test_a_new_course_records_who_created_it_unseen_and_unchangeable(world, monkeypatch):
+    """WM-138: a course created in the app stores the person of the login; nothing shows or edits it."""
+    db = world.db
+    # A shared password login has no person: the course stays without one.
+    shared = _create(_team(monkeypatch), world)
+    assert db.get(Course, shared).created_by_id is None
+
+    world.lea.login_subject = "kc-lea"
+    db.commit()
+    client = _as(monkeypatch, "Lea", "kc-lea")
+    course_id = _create(client, world, created_by_id=world.kim.id)  # a posted value is ignored
+    db.expire_all()
+    assert db.get(Course, course_id).created_by_id == world.lea.id
+    page = client.get(f"/planung/{course_id}").text
+    assert "created_by" not in page
+    t = _termin(db, course_id)
+    data = _basics(world, termin=t.id, created_by_id=world.kim.id, note="geändert")
+    assert client.post(f"/planung/{course_id}", data=data, follow_redirects=False).status_code == 303
+    db.expire_all()
+    assert db.get(Course, course_id).created_by_id == world.lea.id
+    fields = db.scalars(sa.select(HistoryEntry.field).where(HistoryEntry.table_name == "courses")).all()
+    assert "note" in fields and "created_by_id" not in fields

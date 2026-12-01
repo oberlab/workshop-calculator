@@ -384,6 +384,10 @@ class Course(Base):
     support_overhead_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
     travel_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
     created_at: Mapped[dt.datetime] = _created_at()
+    # Who created the course in the app (WM-138): the person linked to the login, set once when the
+    # course is created and never shown or edited. Empty for courses from the baseline, the legacy
+    # import and the Slack transfer, and when the login has no person (password login, unlinked).
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("people.id"), index=True)
 
     format: Mapped[Format | None] = relationship()
     context: Mapped[Context | None] = relationship()

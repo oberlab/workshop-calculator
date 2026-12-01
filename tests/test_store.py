@@ -10,7 +10,7 @@ from metrics import analytics, metrics
 from metrics.db import ABGESCHLOSSEN, Appointment, Context, Course, Person, Place, SchoolType
 from metrics.ingest import store
 from metrics.ingest.legacy import read_harmonised
-from tests.conftest import EXAMPLE_INSTANCE, FIXTURES, alembic_upgrade
+from tests.conftest import EXAMPLE_INSTANCE, FIXTURES, alembic_downgrade, alembic_upgrade
 
 
 def dump(session: Session) -> dict:
@@ -204,3 +204,23 @@ def test_models_match_the_migrations(migrated_url):
         diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
     engine.dispose()
     assert diff == []
+
+
+def test_migration_0019_adds_an_empty_course_creator_and_takes_it_back(pg_server):
+    """WM-138: existing courses keep no creator (nothing is guessed); the downgrade drops the column."""
+    url = pg_server.create_database()
+    alembic_upgrade(url, "0018")
+    engine = sa.create_engine(url)
+    with engine.begin() as conn:
+        conn.execute(sa.text("INSERT INTO courses (target_group) VALUES ('Unbekannt')"))
+    alembic_upgrade(url, "0019")
+
+    def columns() -> set[str]:
+        return {c["name"] for c in sa.inspect(engine).get_columns("courses")}
+
+    assert "created_by_id" in columns()
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT created_by_id FROM courses")).scalar_one() is None
+    alembic_downgrade(url, "0018")
+    assert "created_by_id" not in columns()
+    engine.dispose()

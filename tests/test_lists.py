@@ -157,7 +157,7 @@ def test_merge_people_moves_lead_and_support(seeded):
     kim = lists.propose(seeded, lists.PEOPLE, {"name": "Kim", "email": "kim@example.org"}, "Lea").entry
     kim2 = lists.propose(seeded, lists.PEOPLE, {"name": "Kim M."}, "Lea").entry
     lea = lists.propose(seeded, lists.PEOPLE, {"name": "Lea"}, "Lea").entry
-    course = courses.create_course(seeded, by="Lea")
+    course = courses.create_course(seeded, by="Lea", created_by=kim2)
     first = courses.add_appointment(
         seeded, course, by="Lea", date=TODAY, lead_id=kim2.id, support_ids=(lea.id,)
     )
@@ -167,6 +167,7 @@ def test_merge_people_moves_lead_and_support(seeded):
     assert lists.merge(seeded, lists.PEOPLE, kim2, kim, "Alex", None) == 2
     assert first.lead_id == kim.id and [p.id for p in first.support] == [lea.id]
     assert second.lead_id == lea.id and [p.id for p in second.support] == [kim.id]
+    assert course.created_by_id == kim.id  # who created the course follows too (WM-138)
 
 
 def test_a_former_team_member_is_offered_as_merge_target(seeded, monkeypatch):

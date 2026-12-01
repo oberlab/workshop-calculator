@@ -263,8 +263,13 @@ async def course_from_event(request: Request):
                 Place.name == (orphan.location or place_name), Place.status.in_(ACTIVE_STATUSES)
             )
         ).first()
+        login = current_login(request)
         course = courses.create_course(
-            session, by=by, place_id=place.id if place else None, note=title or None
+            session,
+            by=by,
+            place_id=place.id if place else None,
+            note=title or None,
+            created_by=lists.person_for_login(session, login.subject) if login.subject else None,
         )
         t = courses.add_appointment(
             session,

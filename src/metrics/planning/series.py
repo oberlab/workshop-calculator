@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
 
 from metrics import courses, equipment, hints, lists
-from metrics.db import ABGESAGT, BESTAETIGT, GEPLANT, Appointment, Course
+from metrics.db import ABGESAGT, BESTAETIGT, GEPLANT, Appointment, Course, Person
 from metrics.instance import clean_name
 from metrics.planning import workflow
 from metrics.planning.workflow import EQUIPMENT, TEAM, TIMES, Form, FormError
@@ -119,14 +119,14 @@ def add(
     return added
 
 
-def create(session: Session, form: Form, by: str) -> Appointment:
+def create(session: Session, form: Form, by: str, created_by: Person | None = None) -> Appointment:
     """A new course from the course form; with `reihe_rhythmus` and `reihe_anzahl` as a series in one
     step (the first Termin is the form's date, the others follow it). Returns the first Termin."""
     errors: list[str] = []
     dates = parse_dates(form, errors, prefix="reihe_")
     if errors:
         raise FormError(errors)
-    t = workflow.create(session, form, by)
+    t = workflow.create(session, form, by, created_by)
     later = [d for d in dates if d != t.date]
     if later:
         add(session, t.course, later, t, by)
