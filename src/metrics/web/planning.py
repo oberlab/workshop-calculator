@@ -36,7 +36,7 @@ from urllib.parse import parse_qs, parse_qsl, quote, urlencode
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session, object_session, selectinload
+from sqlalchemy.orm import Session, selectinload
 
 from metrics import contacts, courses, equipment, hints, lists
 from metrics.db import (
@@ -942,15 +942,17 @@ def calendar_context(request: Request, t: Appointment) -> dict:
         "uninvited": [p.short_name for p in caldav.uninvited(t)] if t.id else [],
         "changes": None,
         "error": None,
+        "has_date": t.date is not None,
         "has_times": bool(t.date and t.start_time and t.end_time),
         "stages": caldav.IN_CALENDAR,
-        # Entered by the check within 15 minutes (WM-136): confirmed in the app, or a pending blocker.
+        # Entered by the check within 15 minutes: a pending blocker (WM-136), or any Bestätigt
+        # Termin from today on without an event (WM-167).
         "auto": bool(
             t.id
             and calendar
             and (
                 t.calendar_state == "pending"
-                or (not t.calendar_uid and caldav.auto_entry(object_session(t), t))
+                or (not t.calendar_uid and t.stage == BESTAETIGT and t.date and t.date >= today())
             )
         ),
         # The public calendar (WM-110): only when it is set up and the context asks for it.

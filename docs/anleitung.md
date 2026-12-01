@@ -39,7 +39,7 @@ Die Phase steht am Termin; der Knopf oben rechts auf der Kursseite führt zur n�
 
 | Phase | Bedeutung | Pflicht |
 | --- | --- | --- |
-| **Geplant** | Idee oder Anfrage, noch nicht fest. Mit Datum, Beginn und Ende steht der Termin als „Geplant: …“ im Kurskalender, ohne Einladungen. Der Tag reicht. | nichts |
+| **Geplant** | Idee oder Anfrage, noch nicht fest. Mit Datum steht der Termin als „Geplant: …“ im Kurskalender, ohne Einladungen (ganztägig, bis Beginn und Ende feststehen). Der Tag reicht. | nichts |
 | **Bestätigt** | Findet statt. Kommt in den Kalender, das Team wird eingeladen. | Datum, Beginn, Ende, Kontext, Klasse/Alter, Ort (bei jedem Speichern) |
 | **Durchgeführt** | Hat stattgefunden. Kommt in der Nacht nach dem Termin von selbst, oder mit **Als durchgeführt markieren**. | wie Bestätigt |
 | **Abgeschlossen** | Nach **Final bestätigen**: zählt in den Kennzahlen und ist gesperrt (nur „Abgerechnet“ bleibt änderbar). | zusätzlich Format mit Kursname und Kategorie, Dauer (aus Beginn und Ende), Terminnummer, TN weiblich, TN männlich, Kursleitung; bei Kontexten, die nach den Heimatgemeinden fragen, die Herkunft |
@@ -69,9 +69,9 @@ Manche Hinweise **blockieren „Final bestätigen“**, bis die Angaben stimmen:
 
 ## Kalender und Einladungen
 
-- Der Kurskalender zeigt die ganze Planung. Ein geplanter Termin mit Datum, Beginn und Ende steht dort als **„Geplant: …“** (vorläufig), ohne Einladungen: so sieht man beim Planen neuer Kurse, was schon vorgesehen ist. Ändert sich der Termin, zieht der Eintrag mit, ohne dass jemand eine E-Mail bekommt.
+- Der Kurskalender zeigt die ganze Planung. Ein geplanter Termin mit Datum steht dort als **„Geplant: …“** (vorläufig), ohne Einladungen: so sieht man beim Planen neuer Kurse, was schon vorgesehen ist. Ohne Beginn und Ende steht er **ganztägig** dort, mit Zeiten zu diesen Zeiten. Ändert sich der Termin, zieht der Eintrag mit, ohne dass jemand eine E-Mail bekommt. Alternativdaten ebenso: mit eigenen Zeiten zu diesen, sonst zu den Zeiten des Termins oder ganztägig.
 - Wird der Termin **bestätigt**, macht der Kalenderabgleich spätestens 15 Minuten später daraus den richtigen Eintrag: Kursleitung und Unterstützung bekommen eine Einladung per E-Mail, wenn bei ihnen eine E-Mail-Adresse hinterlegt ist. Die Zeit bis dahin ist gewollt: Korrekturen gleich nach dem Bestätigen lösen keine zweite E-Mail aus. Sofort geht es mit **In Kalender eintragen** im Kasten **Kalender**.
-- Termine, die aus Slack übernommen wurden, trägt niemand automatisch ein: dort **In Kalender eintragen** (oder für eine Reihe **Bestätigte in den Kalender**) klicken.
+- Jeder bestätigte Termin ab heute mit Datum, Beginn und Ende, der noch keinen Kalendereintrag hat, kommt mit dem nächsten Kalenderabgleich in den Kalender, mit Einladungen; auch die aus Slack übernommenen.
 - Ändern sich Zeit, Ort, Titel oder Team, bekommt der Eintrag eine Aktualisierung; wer aus dem Team genommen wird, bekommt eine Absage. Ein abgesagter Termin wird im Kalender abgesagt, nie gelöscht.
 - Antworten auf Einladungen stehen auf der Kursseite unter „Eingeladen“; eine Absage wird ein wichtiger Hinweis.
 - Termine in der App ändern, nicht im Kalender: Der Abgleich alle 15 Minuten findet Abweichungen und setzt den Eintrag wieder auf die Angaben des Termins (von Hand: **Kalender aktualisieren**).

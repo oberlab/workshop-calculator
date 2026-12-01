@@ -67,9 +67,11 @@ class FakeCalendar:
         before = {a.email.lower() for a in old.attendees} if old else set()
         after = {a.email.lower() for a in new.attendees}
 
+        when = "%Y-%m-%d" if new.all_day else "%Y-%m-%d %H:%M"
+
         def send(method: str, to: str, kind: str) -> None:
             self.outbox.append(
-                Message(method, to, new.uid, new.summary, f"{new.start:%Y-%m-%d %H:%M}", new.sequence, kind)
+                Message(method, to, new.uid, new.summary, f"{new.start:{when}}", new.sequence, kind)
             )
 
         if new.status == "CANCELLED":
@@ -78,8 +80,8 @@ class FakeCalendar:
                     send("CANCEL", email, "Absage")
             return
         changed = old is not None and (
-            (old.start, old.end, old.location, old.summary, old.status)
-            != (new.start, new.end, new.location, new.summary, new.status)
+            (old.start, old.end, old.all_day, old.location, old.summary, old.status)
+            != (new.start, new.end, new.all_day, new.location, new.summary, new.status)
         )
         for email in sorted(after):
             if email not in before:

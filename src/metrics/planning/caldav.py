@@ -15,18 +15,23 @@ Wichtig hint (rule "einladung-abgelehnt").
 
 Blockers and automatic entry (WM-136, Alex 2026-12-01; replaces "only Bestätigt, only by a
 person" of 2026-11-13). The course calendar shows the whole plan:
-- A **Geplant** Termin with date, start and end (today or later) has a **blocker**: an event titled
+- A **Geplant** Termin with a date (today or later) has a **blocker**: an event titled
   "Geplant: …", `STATUS:TENTATIVE`, without organizer and attendees, so nobody is mailed however
-  often it changes, and never in the public calendar (`block`). It is created and kept up to date
+  often it changes, and never in a mirror calendar (`block`). It is created and kept up to date
   right after a save and by the check; a missing blocker is simply created again.
+- Without start or end the blocker is **all-day** (WM-167, Alex 2026-12-01): `DTSTART;VALUE=DATE`
+  and `DTEND;VALUE=DATE` of the next day (`Event.all_day`). Times added later turn the same event
+  (same UID) into a timed blocker; times removed make it all-day again. Alternatives follow the
+  same rule with their own times or else the Termin's. A real (Bestätigt) event is always timed,
+  since confirming needs start and end; an all-day blocker that becomes the real event turns timed.
 - When the Termin is **confirmed**, the same event becomes the real one (prefix gone, CONFIRMED,
   attendees: the invitations go out). Not right after the save but with the next check run, so
   corrections made just after confirming do not mail anyone twice: the save only marks the Termin
   `CAL_PENDING`. "In Kalender eintragen" does it at once.
-- A Bestätigt Termin **without an event** is entered by the check, but only when it was confirmed
-  in the app (a Verlauf row of the stage change to Bestätigt, `auto_entry`): the Termine of the
-  Slack transfer and the legacy data have none, so the first run after the release sends no wave
-  of invitations. Those are entered by a person ("In Kalender eintragen", "Alle eintragen").
+- A Bestätigt Termin **without an event** (today or later, with date, start and end) is entered
+  by the check with its invitations, however it became Bestätigt (WM-167, Alex 2026-12-01; until
+  then only Termine confirmed in the app, to avoid an invitation wave at the release, so the
+  Termine of the Slack transfer are now entered too).
 - A Termin that goes **back to Geplant** gets its event cancelled with a note (attendees get the
   cancellation, as for a cancelled Termin), the link is dropped (`withdraw`) and a new blocker under
   a **new UID** takes its place. A later confirmation then never re-sends a UID the attendees saw
@@ -48,8 +53,8 @@ When the calendar is written:
   event changed in the calendar, a pending invitation) is brought up to date with the same rules as
   "Kalender aktualisieren" (`push`: one update per Termin, SEQUENCE up, cancelled =
   STATUS:CANCELLED), with a Verlauf row by "Kalenderabgleich (automatisch)". It creates blockers
-  and enters Termine confirmed in the app (above); it never re-creates a missing real event (that
-  is a hint for a person) and never touches events without a Termin.
+  and enters Bestätigt Termine without an event (above); it never re-creates a missing real event
+  (that is a hint for a person) and never touches events without a Termin.
 Otherwise the check reads: it marks events as missing or outdated, stores the responses and lists
 future events without a Termin.
 
@@ -101,7 +106,6 @@ from metrics.db import (
     CalendarOrphan,
     CalendarResponse,
     Course,
-    HistoryEntry,
     Person,
 )
 
@@ -139,14 +143,21 @@ class Attendee:
 class Event:
     uid: str
     summary: str
-    start: dt.datetime  # naive, local time
-    end: dt.datetime
+    start: dt.datetime  # naive, local time; all-day: midnight of the day
+    end: dt.datetime  # all-day: midnight of the next day (exclusive, as in iCalendar)
     location: str | None = None
     description: str | None = None
     status: str = "CONFIRMED"  # TENTATIVE (Geplant), CONFIRMED, CANCELLED
     organizer: str | None = None  # e-mail address
     attendees: list[Attendee] = field(default_factory=list)
     sequence: int = 0
+    all_day: bool = False  # written as VALUE=DATE (WM-167: a Geplant blocker without times)
+
+
+def _whole_day(day: dt.date) -> tuple[dt.datetime, dt.datetime]:
+    """Start and (exclusive) end of an all-day event on `day`."""
+    start = dt.datetime.combine(day, dt.time())
+    return start, start + dt.timedelta(days=1)
 
 
 # --- iCalendar ------------------------------------------------------------------------------------
@@ -215,6 +226,12 @@ VTIMEZONE = [
 ]
 
 
+def _when(event: Event) -> list[str]:
+    if event.all_day:
+        return [f"DTSTART;VALUE=DATE:{event.start:%Y%m%d}", f"DTEND;VALUE=DATE:{event.end:%Y%m%d}"]
+    return [f"DTSTART{_local(event.start)}", f"DTEND{_local(event.end)}"]
+
+
 def to_ics(event: Event) -> str:
     lines = [
         "BEGIN:VCALENDAR",
@@ -224,8 +241,7 @@ def to_ics(event: Event) -> str:
         "BEGIN:VEVENT",
         f"UID:{event.uid}",
         f"DTSTAMP:{dt.datetime.now(dt.UTC):%Y%m%dT%H%M%SZ}",
-        f"DTSTART{_local(event.start)}",
-        f"DTEND{_local(event.end)}",
+        *_when(event),
         f"SEQUENCE:{event.sequence}",
         f"STATUS:{event.status}",
         f"SUMMARY:{_escape(event.summary)}",
@@ -274,8 +290,12 @@ def _content_line(line: str) -> tuple[str, dict[str, str], str]:
     return line.upper(), {}, ""
 
 
+def _is_date(params: dict[str, str], value: str) -> bool:
+    return params.get("VALUE") == "DATE" or len(value) == 8
+
+
 def _parse_time(params: dict[str, str], value: str) -> dt.datetime:
-    if params.get("VALUE") == "DATE" or len(value) == 8:  # all-day
+    if _is_date(params, value):  # all-day
         return dt.datetime.strptime(value[:8], "%Y%m%d")
     moment = dt.datetime.strptime(value.rstrip("Z"), "%Y%m%dT%H%M%S")
     if value.endswith("Z"):
@@ -311,7 +331,9 @@ def parse_ics(text: str) -> list[Event]:
         elif line == "END:VEVENT" and current is not None:
             if "UID" in current and "DTSTART" in current:
                 start = _parse_time(*current["DTSTART"])
-                end = _parse_time(*current["DTEND"]) if "DTEND" in current else start + dt.timedelta(hours=1)
+                all_day = _is_date(*current["DTSTART"])
+                default = dt.timedelta(days=1) if all_day else dt.timedelta(hours=1)
+                end = _parse_time(*current["DTEND"]) if "DTEND" in current else start + default
                 fields = current
 
                 def text_of(key: str, fields=fields) -> str | None:
@@ -337,6 +359,7 @@ def parse_ics(text: str) -> list[Event]:
                             for params, value in current["ATTENDEE"]
                         ],
                         sequence=int(text_of("SEQUENCE") or 0),
+                        all_day=all_day,
                     )
                 )
             current = None
@@ -470,9 +493,11 @@ def expected_event(
 
     `previous` (the event as it is) keeps the answers of people who stay invited, unless the time
     changed, and gives the sequence: one up when anything that matters changes. `blocker`: the
-    Geplant form (WM-136): "Geplant: " title, tentative, no organizer and no attendees.
+    Geplant form (WM-136): "Geplant: " title, tentative, no organizer and no attendees; it needs
+    only the date and is all-day while start or end is missing (WM-167).
     """
-    if not (t.date and t.start_time and t.end_time):
+    timed = bool(t.date and t.start_time and t.end_time)
+    if not (timed or (blocker and t.date)):
         return None
     status = {GEPLANT: "TENTATIVE", ABGESAGT: "CANCELLED"}.get(t.stage, "CONFIRMED")
     if blocker:
@@ -496,19 +521,24 @@ def expected_event(
     where = ", ".join(x for x in (place, t.place.address if t.place else None) if x) or None
     if blocker:
         lines.insert(0, "Noch nicht bestätigt: niemand ist eingeladen.")
+    if timed:
+        start, end = dt.datetime.combine(t.date, t.start_time), dt.datetime.combine(t.date, t.end_time)
+    else:
+        start, end = _whole_day(t.date)
     event = Event(
         uid=uid or t.calendar_uid or new_uid(t),
         summary=(BLOCKER_PREFIX if blocker else "") + " · ".join(x for x in (title, place) if x),
-        start=dt.datetime.combine(t.date, t.start_time),
-        end=dt.datetime.combine(t.date, t.end_time),
+        start=start,
+        end=end,
         location=where,
         description="\n".join(lines),
         status=status,
+        all_day=not timed,
     )
     if organizer:
         event.organizer = organizer
         before = {a.email.lower(): a for a in previous.attendees} if previous else {}
-        moved = previous is None or (previous.start, previous.end) != (event.start, event.end)
+        moved = previous is None or _slot(previous) != _slot(event)
         for person, role in _team(t):
             if not person.email:
                 continue
@@ -548,38 +578,18 @@ def _expected(t: Appointment, base: str, organizer: str | None, actual: Event | 
 
 
 def wants_blocker(t: Appointment, today: dt.date | None = None) -> bool:
-    """A Geplant Termin with date, start and end gets a blocker (WM-136); with `today`, only from
-    that day on (the check and the pages pass it; a save of an older one updates what exists)."""
-    return (
-        t.stage == GEPLANT
-        and bool(t.date and t.start_time and t.end_time)
-        and (today is None or t.date >= today)
-    )
-
-
-def auto_entry(session: Session, t: Appointment) -> bool:
-    """A Bestätigt Termin confirmed in the app (a Verlauf row of the stage change to Bestätigt) is
-    entered by the check. The transferred and legacy Termine have none: a person enters them, so
-    the release sends no wave of invitations (WM-136)."""
-    if t.stage != BESTAETIGT or t.id is None:
-        return False
-    return (
-        session.scalar(
-            select(HistoryEntry.id)
-            .where(
-                HistoryEntry.table_name == Appointment.__tablename__,
-                HistoryEntry.row_id == t.id,
-                HistoryEntry.field == "stage",
-                HistoryEntry.new_value == BESTAETIGT,
-            )
-            .limit(1)
-        )
-        is not None
-    )
+    """A Geplant Termin with a date gets a blocker (WM-136), all-day while start or end is missing
+    (WM-167); with `today`, only from that day on (the check and the pages pass it; a save of an
+    older one updates what exists)."""
+    return t.stage == GEPLANT and t.date is not None and (today is None or t.date >= today)
 
 
 def _description_lines(description: str | None) -> list[str]:
     return [line for line in (description or "").splitlines() if not line.startswith(LINK_LINE)]
+
+
+def _slot(e: Event) -> tuple[dt.datetime, dt.datetime, bool]:
+    return e.start, e.end, e.all_day
 
 
 STATUS_LABELS = {"TENTATIVE": "vorläufig", "CONFIRMED": "bestätigt", "CANCELLED": "abgesagt"}
@@ -589,13 +599,15 @@ def changes(expected: Event, actual: Event) -> list[tuple[str, str, str]]:
     """(what, in the calendar, from the Termin) for everything an update would change."""
 
     def when(e: Event) -> str:
+        if e.all_day:
+            return f"{e.start:%d.%m.%Y} ganztägig"
         return f"{e.start:%d.%m.%Y %H:%M}–{e.end:%H:%M}"
 
     def team(e: Event) -> str:
         return ", ".join(sorted(f"{a.name or a.email} <{a.email.lower()}>" for a in e.attendees)) or "–"
 
     found = []
-    if (expected.start, expected.end) != (actual.start, actual.end):
+    if _slot(expected) != _slot(actual):
         found.append(("Termin", when(actual), when(expected)))
     if (expected.location or "") != (actual.location or ""):
         found.append(("Ort", actual.location or "–", expected.location or "–"))
@@ -904,7 +916,7 @@ def _push_main_blocker(
     if current is not None and not is_blocker(current[0]):
         return withdraw(session, calendar, t, by, base) if t.calendar_state == CAL_OUTDATED else None
     expected = expected_event(t, base, None, previous=current[0] if current else None, blocker=True)
-    if expected is None:  # times removed: the blocker keeps the last known time
+    if expected is None:  # date removed: the blocker keeps the last known one
         t.calendar_state = CAL_OK
         hints.refresh(session, [t.id])
         return None
@@ -957,12 +969,18 @@ def _alt_event(
     main = expected_event(t, base, None, previous=None, uid=uid, blocker=True)
     if main is None:
         return None
-    start, end = a.times(t)
+    begins, ends = a.times(t)
+    timed = bool(begins and ends)  # otherwise all-day (WM-167)
+    if timed:
+        start, end = dt.datetime.combine(a.date, begins), dt.datetime.combine(a.date, ends)
+    else:
+        start, end = _whole_day(a.date)
     event = replace(
         main,
         summary=ALT_PREFIX + main.summary.removeprefix(BLOCKER_PREFIX),
-        start=dt.datetime.combine(a.date, start),
-        end=dt.datetime.combine(a.date, end),
+        start=start,
+        end=end,
+        all_day=not timed,
         description="\n".join(
             [f"Alternativdatum zu {t.date:%d.%m.%Y}; noch nicht entschieden.", *main.description.splitlines()]
         ),
@@ -1318,17 +1336,21 @@ def check(session: Session, calendar: CalDavCalendar, today: dt.date, base: str 
 def _enter_new(
     session: Session, calendar: CalDavCalendar, today: dt.date, base: str, result: CheckResult
 ) -> None:
-    """The check's entries (WM-136): a blocker for each Geplant Termin with times and without an
-    event, and the event with invitations for each Bestätigt Termin confirmed in the app
-    (`auto_entry`) that has none. Today or later only."""
+    """The check's entries: a blocker for each Geplant Termin with a date and without an event
+    (WM-136; all-day without times, WM-167), and the event with invitations for each Bestätigt
+    Termin with date, start and end that has none, however it got there (WM-167; until then only
+    Termine confirmed in the app). Today or later only."""
     termine = session.scalars(
         select(Appointment)
         .where(
             Appointment.calendar_uid.is_(None),
-            Appointment.stage.in_((GEPLANT, BESTAETIGT)),
             Appointment.date >= today,
-            Appointment.start_time.is_not(None),
-            Appointment.end_time.is_not(None),
+            (Appointment.stage == GEPLANT)
+            | (
+                (Appointment.stage == BESTAETIGT)
+                & Appointment.start_time.is_not(None)
+                & Appointment.end_time.is_not(None)
+            ),
         )
         .order_by(Appointment.date, Appointment.start_time, Appointment.id)
     ).all()
@@ -1338,10 +1360,8 @@ def _enter_new(
                 note = block(session, calendar, t, base, AUTOMATIC, today)
                 alternatives = sync_alternatives(session, calendar, t, base, AUTOMATIC, today=today)
                 note = " ".join(x for x in (note, alternatives) if x) or None
-            elif auto_entry(session, t):
-                note = enter(session, calendar, t, base, AUTOMATIC)
             else:
-                continue
+                note = enter(session, calendar, t, base, AUTOMATIC)
         except CalendarError as error:
             result.failed.append(f"Termin {t.id}: {error}")
             continue
