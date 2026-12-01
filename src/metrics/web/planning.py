@@ -550,7 +550,7 @@ async def create_course(request: Request):
     form = await _form(request)
     with get_sessionmaker()() as session:
         try:
-            t = series.create(session, form, _who(request))
+            t = series.create(session, form, _who(request), _me(session, request))
         except FormError as error:
             session.rollback()
             course, t = _new_objects()

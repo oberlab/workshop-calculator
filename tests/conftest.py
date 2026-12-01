@@ -168,6 +168,15 @@ def pg_server():
 
 def alembic_upgrade(url: str, revision: str = "head", instance_dir: Path = EXAMPLE_INSTANCE) -> None:
     """Run the migrations against `url` (the migrations read DATABASE_URL and INSTANCE_DIR)."""
+    _alembic("upgrade", url, revision, instance_dir)
+
+
+def alembic_downgrade(url: str, revision: str, instance_dir: Path = EXAMPLE_INSTANCE) -> None:
+    """Undo the migrations above `revision` against `url`."""
+    _alembic("downgrade", url, revision, instance_dir)
+
+
+def _alembic(action: str, url: str, revision: str, instance_dir: Path) -> None:
     from alembic import command
     from alembic.config import Config
 
@@ -175,7 +184,7 @@ def alembic_upgrade(url: str, revision: str = "head", instance_dir: Path = EXAMP
     os.environ.update(DATABASE_URL=url, INSTANCE_DIR=str(instance_dir))
     get_settings.cache_clear()
     try:
-        command.upgrade(Config(str(ROOT / "alembic.ini")), revision)
+        getattr(command, action)(Config(str(ROOT / "alembic.ini")), revision)
     finally:
         for key, value in saved.items():
             if value is None:

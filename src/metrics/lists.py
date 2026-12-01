@@ -1038,6 +1038,10 @@ def _move_person(session: Session, person: Person, target: Person, by: str, why:
             appointment.support = support
             new = sorted(p.id for p in support)
             _log(session, "appointments", appointment.id, "support", old, new, by, why)
+    # Who created a course (WM-138) follows too. It is never shown, so it gets no Verlauf row of its
+    # own; the person's merge row records the decision.
+    for course in session.scalars(select(Course).where(Course.created_by_id == person.id)):
+        course.created_by_id = target.id
     session.flush()
     return len(appointments)
 

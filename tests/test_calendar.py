@@ -463,6 +463,7 @@ def test_pruefen_lists_events_without_termin(world, fake, monkeypatch):
     )
     fake.store("extern-1.ics", caldav.to_ics(foreign))
     fake.store("extern-2.ics", caldav.to_ics(Event("extern-2", "Teamtreffen", foreign.start, foreign.end)))
+    world.kim.login_subject = "off"  # the login of AUTH_MODE=off is Kim's
     db.commit()
     client = _admin(monkeypatch)
     checked = client.post("/pruefen/kalender/pruefen", follow_redirects=False)
@@ -480,6 +481,7 @@ def test_pruefen_lists_events_without_termin(world, fake, monkeypatch):
         world.makerspace,
         "Ferienkurs",
     )
+    assert t.course.created_by_id == world.kim.id  # who created the course (WM-138)
     html = client.get("/pruefen").text
     assert "Nicht mehr gemeldet: Teamtreffen" in html and "Ferienkurs · Makerspace" not in html
     assert fake.event("extern-1").summary == "Ferienkurs · Makerspace"  # the event itself is untouched

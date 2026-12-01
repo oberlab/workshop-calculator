@@ -463,10 +463,11 @@ def _required_for_stage(t: Appointment) -> None:
 # --- Creating and saving -------------------------------------------------------------------------
 
 
-def create(session: Session, form: Form, by: str) -> Appointment:
-    """A new course with one Termin in Geplant, from the course form."""
+def create(session: Session, form: Form, by: str, created_by: Person | None = None) -> Appointment:
+    """A new course with one Termin in Geplant, from the course form; `created_by` is the person of
+    the login (WM-138), never a form field."""
     errors: list[str] = []
-    course = courses.create_course(session, by=by)
+    course = courses.create_course(session, by=by, created_by=created_by)
     _apply_course(session, course, form, errors)
     _apply_workload(course, form, errors)
     t = courses.add_appointment(session, course, by=by, date=None, stage=GEPLANT)

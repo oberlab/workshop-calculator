@@ -126,8 +126,10 @@ def create_course(
     place_id: int | None = None,
     class_age_text: str | None = None,
     note: str | None = None,
+    created_by: Person | None = None,
 ) -> Course:
-    """A new course; its target group follows from class/age, context and place."""
+    """A new course; its target group follows from class/age, context and place. `created_by` is the
+    person of the login that creates it (WM-138), set only here."""
     text = to_text(class_age_text)
     class_age = parse_class_age(text)
     course = Course(
@@ -140,6 +142,7 @@ def create_course(
         age_band=class_age.age_band,
         target_group=UNKNOWN,
         note=note,
+        created_by_id=created_by.id if created_by is not None else None,
     )
     course.target_group = lists.course_target_group(course)
     session.add(course)
