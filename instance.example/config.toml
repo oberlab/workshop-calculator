@@ -74,8 +74,9 @@ support_overhead_hours = 0.5
 # Slack messages of the bot (WM-130), each switched on here; all off by default. Nothing is sent
 # without SLACK_BOT_TOKEN (scope chat:write); links need PUBLIC_URL. Each message goes out at most
 # once (recorded in the database), only for Termine from Bestätigt on (except confirm_reminder).
-# after_course: DM to the Kursleitung 1, 2, 3 and 7 days after a Termin (09:00) while participants
-#   or Herkunft are missing, with the link to the phone form.
+# after_course: DM to the Kursleitung while participants or Herkunft are missing, with the link to
+#   the phone form: on the day 30 minutes after the Termin's end (17:00 without an end time; none
+#   that day if that is 21:00 or later), then 1, 3 and 7 days after the Termin at 09:00.
 # reminder: DM to everyone on the team the day before a Termin (15:00): time, place, team.
 # weekly_status: Monday 09:00 to `channel` (caught up later that week if missed): this year's
 #   Einsätze and Teilnehmende as on the front page, and this week's Termine.

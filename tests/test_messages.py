@@ -2,7 +2,8 @@
 
 Done when: a test Termin produces each message once and none twice after a restart. The first test
 runs the scheduler hour by hour through the week of a Termin (weekly status on Monday 09:00,
-reminder the day before at 15:00, DM the day after at 09:00), restarts it and runs everything again.
+reminder the day before at 15:00, DM on the day 30 minutes after the end and the day after at
+09:00), restarts it and runs everything again.
 """
 
 import dataclasses
@@ -31,7 +32,7 @@ THURSDAY = TODAY + dt.timedelta(days=(3 - TODAY.weekday()) % 7 + 7)
 WEDNESDAY, FRIDAY = THURSDAY - dt.timedelta(days=1), THURSDAY + dt.timedelta(days=1)
 MONDAY = monday_of(THURSDAY)
 NEXT_MONDAY = MONDAY + dt.timedelta(days=7)
-SLACK_JOBS = ("slack-after-course", "slack-weekly-status", "slack-reminders")
+SLACK_JOBS = ("slack-after-course", "slack-after-course-today", "slack-weekly-status", "slack-reminders")
 JOBS = tuple(j for j in scheduler.JOBS if j.name in ("stage-moves", "hints", *SLACK_JOBS))
 
 
@@ -139,18 +140,21 @@ def test_a_termin_gets_each_message_once_and_none_twice_after_a_restart(team, sl
     assert f"<{BASE}/planung/{t.course_id}?termin={t.id}|Termin ansehen>" in kim_reminder
     assert slack.to("U0SAM00001") == []
 
-    # The day after: the lead, with the phone form.
-    [after_dm] = [m for m in slack.to("U0KIM00001") if not m.startswith("Morgen")]
-    assert after_dm.startswith("Hallo! Wie lief *Löten* gestern")
-    assert "die Teilnehmenden" in after_dm
-    assert f"<{BASE}/mein-bereich/nach-dem-kurs/{t.id}|Jetzt eintragen>" in after_dm
-    assert len(slack.posts) == 4
+    # On the day, at the first tick after 11:45, and the day after: the lead, with the phone form.
+    same_day, after_dm = [m for m in slack.to("U0KIM00001") if not m.startswith("Morgen")]
+    assert same_day.startswith("Wie lief *Löten* heute (Grundschule Musterstadt)? Bitte trag noch")
+    assert after_dm.startswith("Erinnerung: Für *Löten* gestern")
+    for dm in (same_day, after_dm):
+        assert "die Teilnehmenden" in dm
+        assert f"<{BASE}/mein-bereich/nach-dem-kurs/{t.id}|Jetzt eintragen>" in dm
+    assert len(slack.posts) == 5
 
     sent = rows(w.db)
     assert [(r.kind, r.status, r.sent_at.astimezone(LOCAL).strftime("%a %H")) for r in sent] == [
         ("weekly_status", "sent", "Mon 09"),
         ("reminder", "sent", "Wed 15"),
         ("reminder", "sent", "Wed 15"),
+        ("after_course", "sent", "Thu 12"),
         ("after_course", "sent", "Fri 09"),
     ]
     assert {r.appointment_id for r in sent} == {t.id, None}
@@ -165,16 +169,19 @@ def test_a_termin_gets_each_message_once_and_none_twice_after_a_restart(team, sl
     loop = Scheduler(jobs=JOBS, clock=clock)
     tick_hourly(loop, clock, at(FRIDAY + dt.timedelta(days=1), 8, 30))
     # ... and every job run again at the moments the messages went out (as if job_runs were lost).
-    for when in (at(MONDAY, 9), at(WEDNESDAY, 15), at(FRIDAY, 9), at(FRIDAY, 15)):
+    for when in (at(MONDAY, 9), at(WEDNESDAY, 15), at(THURSDAY, 12), at(FRIDAY, 9), at(FRIDAY, 15)):
         for job in JOBS:
             if job.name in SLACK_JOBS:
                 assert not job.run(when).startswith(("1 ", "2 "))
-    assert len(slack.posts) == 4 and len(rows(w.db)) == 4
+    assert len(slack.posts) == 5 and len(rows(w.db)) == 5
 
-    # Two days after: the second DM to the lead (a new message, not a repeat), still once.
+    # Two days after: nothing; three days after: the next DM to the lead (a new message), still once.
     tick_hourly(loop, clock, at(FRIDAY + dt.timedelta(days=1), 10))
     assert len(slack.posts) == 5
-    assert slack.posts[-1][0] == "U0KIM00001" and slack.posts[-1][1].startswith("Erinnerung: Für *Löten*")
+    tick_hourly(loop, clock, at(FRIDAY + dt.timedelta(days=2), 10))
+    assert len(slack.posts) == 6
+    assert slack.posts[-1][0] == "U0KIM00001"
+    assert slack.posts[-1][1].startswith(f"Erinnerung: Für *Löten* am Do {THURSDAY:%d.%m.}")
 
     # Filled in: no more DMs.
     w.db.expire_all()
@@ -183,9 +190,9 @@ def test_a_termin_gets_each_message_once_and_none_twice_after_a_restart(team, sl
     t.participants_diverse, t.participants_unspecified, t.participants_total = 0, 0, 22
     w.db.commit()
     tick_hourly(loop, clock, at(NEXT_MONDAY + dt.timedelta(days=3), 10))
-    assert len(slack.to("U0KIM00001")) == 3
+    assert len(slack.to("U0KIM00001")) == 4
     # The following Monday brings the next weekly status, once, with next week's Termin.
-    assert len(slack.to(CHANNEL)) == 2 and len(slack.posts) == 6
+    assert len(slack.to(CHANNEL)) == 2 and len(slack.posts) == 7
     nxt_line = f"Di {nxt.date:%d.%m.} 09:00 · *Löten* · Grundschule Musterstadt · Lea _(geplant)_"
     assert nxt_line in slack.to(CHANNEL)[1]
 
@@ -232,7 +239,7 @@ def test_a_missed_monday_is_caught_up_once_later_that_week(team, slack):
     assert "keine Termine mehr" in slack.to(CHANNEL)[1]
 
 
-def test_the_after_course_rhythm_is_days_one_two_three_and_seven(team, slack):
+def test_the_after_course_rhythm_is_days_one_three_and_seven(team, slack):
     w = team
     t = confirmed(w, THURSDAY, w.kim)
     workflow.mark_done(w.db, t, "Test")
@@ -240,10 +247,105 @@ def test_the_after_course_rhythm_is_days_one_two_three_and_seven(team, slack):
     for days in range(0, 10):
         messages.send_after_course(at(THURSDAY + dt.timedelta(days=days), 9))
     texts = slack.to("U0KIM00001")
-    assert len(texts) == 4
-    assert texts[0].startswith("Hallo!") and texts[1].startswith("Erinnerung:")
-    assert texts[3].startswith(f"Letzte Erinnerung: Für *Löten* am Do {THURSDAY:%d.%m.}")
-    assert [r.key.rsplit(":", 1)[1] for r in rows(w.db)] == ["1", "2", "3", "7"]
+    assert len(texts) == 3
+    assert texts[0].startswith("Hallo! Wie lief *Löten* gestern")
+    assert texts[1].startswith(f"Erinnerung: Für *Löten* am Do {THURSDAY:%d.%m.}")
+    assert texts[2].startswith(f"Letzte Erinnerung: Für *Löten* am Do {THURSDAY:%d.%m.}")
+    assert [r.key.rsplit(":", 1)[1] for r in rows(w.db)] == ["1", "3", "7"]
+
+
+def same_day_runs(day: dt.date, start: time, until: time) -> list[tuple[dt.datetime, str]]:
+    """Runs the same-day job every 15 minutes like the scheduler; (time, result) of each run."""
+    now, end, results = at(day, start.hour, start.minute), at(day, until.hour, until.minute), []
+    while now <= end:
+        results.append((now, messages.send_after_course_today(now)))
+        now += dt.timedelta(minutes=15)
+    return results
+
+
+def sent_at(results: list[tuple[dt.datetime, str]]) -> list[str]:
+    return [f"{when:%H:%M}" for when, result in results if result.startswith("1 ")]
+
+
+def test_the_same_day_dm_goes_out_thirty_minutes_after_the_end_and_once(team, slack):
+    w = team
+    t = confirmed(w, THURSDAY, w.kim)  # 09:00-11:15
+    w.db.commit()
+    run = messages.send_after_course_today
+    assert run(at(THURSDAY, 11, 30)) == "no same-day after-course DMs due"
+    assert run(at(THURSDAY, 11, 45)) == "1 same-day after-course DMs sent, 0 already sent"
+    assert run(at(THURSDAY, 12)) == "0 same-day after-course DMs sent, 1 already sent"
+    assert sent_at(same_day_runs(THURSDAY, time(12, 15), time(23, 45))) == []
+    [text] = slack.to("U0KIM00001")
+    assert text.startswith("Wie lief *Löten* heute (Grundschule Musterstadt)? Bitte trag noch")
+    assert "die Teilnehmenden ein." in text
+    assert f"<{BASE}/mein-bereich/nach-dem-kurs/{t.id}|Jetzt eintragen>" in text
+    assert [r.key for r in rows(w.db)] == [f"after_course:{t.id}:{THURSDAY.isoformat()}:0"]
+
+    # The follow-ups: days 1, 3 and 7 at 09:00, the first now a reminder, the last the final one.
+    workflow.mark_done(w.db, t, "Test")
+    w.db.commit()
+    for days in range(1, 10):
+        messages.send_after_course(at(THURSDAY + dt.timedelta(days=days), 9))
+    follow_ups = slack.to("U0KIM00001")[1:]
+    assert len(follow_ups) == 3
+    assert follow_ups[0].startswith("Erinnerung: Für *Löten* gestern (Grundschule Musterstadt) fehlen noch")
+    assert follow_ups[1].startswith(f"Erinnerung: Für *Löten* am Do {THURSDAY:%d.%m.}")
+    assert follow_ups[2].startswith(f"Letzte Erinnerung: Für *Löten* am Do {THURSDAY:%d.%m.}")
+    assert [r.key.rsplit(":", 1)[1] for r in rows(w.db)] == ["0", "1", "3", "7"]
+
+
+def test_a_late_termin_gets_its_first_dm_the_next_morning(team, slack):
+    w = team
+    t = confirmed(w, THURSDAY, w.kim, start_time="18:00", end_time="20:45")
+    w.db.commit()
+    assert messages.same_day_at(t) is None
+    assert sent_at(same_day_runs(THURSDAY, time(0, 0), time(23, 45))) == []
+    assert messages.send_after_course_today(at(THURSDAY, 21, 15)) == "after the send window; nothing sent"
+    assert slack.posts == []
+    messages.send_after_course(at(FRIDAY, 9))
+    [text] = slack.to("U0KIM00001")
+    assert text.startswith("Hallo! Wie lief *Löten* gestern")
+
+
+def test_a_termin_without_times_gets_the_same_day_dm_at_five(team, slack):
+    w = team
+    t = confirmed(w, THURSDAY, w.kim)
+    t.start_time = t.end_time = None  # confirming needs times; Termine from the transfer may lack them
+    w.db.commit()
+    assert sent_at(same_day_runs(THURSDAY, time(8, 0), time(23, 45))) == ["17:00"]
+    assert slack.to("U0KIM00001")[0].startswith("Wie lief *Löten* heute")
+
+
+def test_entering_the_participants_before_the_same_day_dm_stops_it(team, slack):
+    w = team
+    t = confirmed(w, THURSDAY, w.kim)
+    assert sent_at(same_day_runs(THURSDAY, time(11, 0), time(11, 30))) == []
+    t.participants_female, t.participants_male = 10, 12
+    t.participants_diverse, t.participants_unspecified, t.participants_total = 0, 0, 22
+    w.db.commit()
+    assert sent_at(same_day_runs(THURSDAY, time(11, 45), time(20, 45))) == []
+    messages.send_after_course(at(FRIDAY, 9))
+    assert slack.posts == [] and rows(w.db) == []
+
+
+def test_no_same_day_dm_for_geplant_abgesagt_no_lead_no_slack_id_or_switched_off(team, slack, monkeypatch):
+    w = team
+    _termin(w, THURSDAY, w.kim)  # Geplant
+    cancelled = confirmed(w, THURSDAY, w.kim)
+    workflow.cancel(w.db, cancelled, "Schule hat abgesagt", "Test")
+    confirmed(w, THURSDAY, w.lea)  # Lea has no Slack ID below
+    confirmed(w, THURSDAY, None)  # without a lead
+    w.lea.slack_id = None
+    w.db.commit()
+    assert sent_at(same_day_runs(THURSDAY, time(11, 0), time(20, 45))) == []
+    assert slack.posts == [] and rows(w.db) == []
+
+    switched_on(monkeypatch, after_course=False)
+    w.lea.slack_id = "U0LEA00001"
+    w.db.commit()
+    assert messages.send_after_course_today(at(THURSDAY, 12)) == "switched off ([messages] after_course)"
+    assert slack.posts == []
 
 
 def test_no_token_means_no_messages(team, monkeypatch, caplog):
@@ -251,7 +353,8 @@ def test_no_token_means_no_messages(team, monkeypatch, caplog):
     team.db.commit()
     switched_on(monkeypatch)
     caplog.set_level(logging.INFO)
-    for run in (messages.send_after_course, messages.send_reminders, messages.send_weekly_status):
+    runs = (messages.send_after_course, messages.send_after_course_today, messages.send_reminders)
+    for run in (*runs, messages.send_weekly_status):
         assert run(at(WEDNESDAY, 15)) == "messaging off: SLACK_BOT_TOKEN not set"
     assert "Slack messaging is off" in caplog.text
     assert rows(team.db) == []

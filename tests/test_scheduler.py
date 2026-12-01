@@ -215,6 +215,7 @@ def test_healthz_reports_failed_and_overdue_jobs(db):
         "login-sessions": {"state": "overdue", "last_ok": None},
         "hints": {"state": "overdue", "last_ok": None},
         "slack-after-course": {"state": "overdue", "last_ok": None},
+        "slack-after-course-today": {"state": "overdue", "last_ok": None},
         "slack-weekly-status": {"state": "overdue", "last_ok": None},
         "slack-confirm-reminder": {"state": "overdue", "last_ok": None},
         "slack-reminders": {"state": "overdue", "last_ok": None},
@@ -227,6 +228,7 @@ def test_healthz_reports_failed_and_overdue_jobs(db):
     record(db, "backup", now - timedelta(hours=3), True)
     record(db, "login-sessions", now - timedelta(hours=3), True)
     record(db, "calendar", now - timedelta(minutes=10), True)
+    record(db, "slack-after-course-today", now - timedelta(minutes=10), True)
     record(db, "kimai", now - timedelta(minutes=30), True)
     for name in ("slack-after-course", "slack-weekly-status", "slack-confirm-reminder", "slack-reminders"):
         record(db, name, now - timedelta(hours=4), True)
@@ -238,6 +240,7 @@ def test_healthz_reports_failed_and_overdue_jobs(db):
         "login-sessions": "ok",
         "hints": "ok",
         "slack-after-course": "ok",
+        "slack-after-course-today": "ok",
         "slack-weekly-status": "ok",
         "slack-confirm-reminder": "ok",
         "slack-reminders": "ok",

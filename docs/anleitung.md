@@ -79,7 +79,7 @@ Manche Hinweise **blockieren „Final bestätigen“**, bis die Angaben stimmen:
 
 ## Nach dem Kurs
 
-- Die Kursleitung bekommt am Morgen nach dem Kurs eine Slack-Nachricht (wenn die Nachrichten eingeschaltet sind und bei ihr eine Slack-ID hinterlegt ist), solange Teilnehmende oder Herkunft fehlen (nochmals nach 2, 3 und 7 Tagen). **Jetzt eintragen** öffnet das Handy-Formular; dieselbe Aufgabe steht in Mein Bereich (**Eintragen**).
+- Die Kursleitung bekommt etwa eine halbe Stunde nach dem Ende des Kurses eine Slack-Nachricht (wenn die Nachrichten eingeschaltet sind und bei ihr eine Slack-ID hinterlegt ist), solange Teilnehmende oder Herkunft fehlen. Endet der Kurs erst nach 20:30 Uhr, kommt die erste Nachricht am nächsten Morgen um 9 Uhr. Erinnerungen folgen morgens 1, 3 und 7 Tage nach dem Kurs. **Jetzt eintragen** öffnet das Handy-Formular; dieselbe Aufgabe steht in Mein Bereich (**Eintragen**).
 - Im Formular mit Plus und Minus die Teilnehmenden zählen (weiblich, männlich, divers, keine Angabe), bei Bedarf die Herkunft (eine Zahl je Gemeinde, zusammen so viele wie Teilnehmende) und eine Notiz. **Fertig** speichert.
 - Danach in Mein Bereich **Abschließen**: auf der Kursseite die übrigen Angaben prüfen und **Final bestätigen**.
 - Am Nachmittag vor einem bestätigten Termin schickt Slack allen im Team eine Erinnerung mit Zeit, Ort, Team und Material.

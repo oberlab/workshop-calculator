@@ -1,13 +1,16 @@
 """Slack messages of the bot after the switch (WM-130, PROPOSAL.md 4.7 and 4.10).
 
-Four scheduler jobs, each with its own switch in the instance config (`[messages]`, all off by
+Five scheduler jobs, one switch per message type in the instance config (`[messages]`, all off by
 default) and all of them off while SLACK_BOT_TOKEN is not set:
 
-- After the course (`after_course`, daily at 09:00): a DM to the Kursleitung of a Termin from
-  Bestätigt on whose participants or Herkunft are still missing (`planning.after.gaps`), with the
-  link to the phone form. Sent 1, 2, 3 and 7 days after the Termin (local dates), at most one DM per
-  Termin and day, and no more once the form is filled in or the Termin is Abgeschlossen. Afterwards
-  Mein Bereich and the hints keep showing the task.
+- After the course (`after_course`): a DM to the Kursleitung of a Termin from Bestätigt on whose
+  participants or Herkunft are still missing (`planning.after.gaps`), with the link to the phone
+  form. The first goes out on the day itself, 30 minutes after the Termin's end (17:00 for a Termin
+  without an end time), from a job that runs every 15 minutes (WM-166); a Termin whose end + 30
+  minutes is not before SEND_UNTIL gets none that day. The follow-ups go out at 09:00 one, three and
+  seven days after the Termin (local dates); the day-1 DM is the greeting when no same-day DM went
+  out. At most one DM per Termin and day, and no more once the form is filled in or the Termin is
+  Abgeschlossen. Afterwards Mein Bereich and the hints keep showing the task.
 - The day before (`reminder`, daily at 15:00): a DM to each person of the team (lead and support) of
   every Bestätigt Termin of tomorrow: time, place, team. Moving the Termin to another day gives a new
   reminder for the new day.
@@ -32,7 +35,9 @@ recorded as `undeliverable` and is final: it neither fails the job nor is tried 
 The occasion is the day of the scheduled slot a run belongs to (09:00 or 15:00), not the day of the
 clock, and a run sends only until SEND_UNTIL (21:00) of that day. A retry after that gives up for
 the occasion, so nothing goes out at night and a retry after midnight never sends the next day's
-messages ahead of their own run.
+messages ahead of their own run. The same-day after-course job (every 15 minutes) has no slot: it
+sends only for Termine of the current day and only before SEND_UNTIL; a failed DM is tried again by
+its next run.
 
 This module is the messaging part of the Slack integration and stays after WM-161; the one-time
 transfer (`ingest/slack.py`, `ingest/transfer.py`) is separate. Logs name counts only, never people,
@@ -77,8 +82,13 @@ AFTER_COURSE, REMINDER, WEEKLY_STATUS = "after_course", "reminder", "weekly_stat
 CONFIRM_REMINDER = "confirm_reminder"
 # Days before a Geplant Termin on which its lead is asked to confirm or cancel it (WM-165).
 CONFIRM_DAYS = (7, 2)
-# Days after the Termin on which the lead gets the DM while something is missing.
-AFTER_DAYS = (1, 2, 3, 7)
+# Days after the Termin on which the lead gets the 09:00 DM while something is missing (day 2 was
+# dropped with WM-166; its keys sent before stay).
+AFTER_DAYS = (1, 3, 7)
+# The same-day DM (day 0, WM-166): this long after the Termin's end, or at SAME_DAY_UNTIMED for a
+# Termin without an end time.
+SAME_DAY_DELAY = dt.timedelta(minutes=30)
+SAME_DAY_UNTIMED = dt.time(17, 0)
 # Stages that get messages about a Termin: from Bestätigt on, never Abgesagt (and Geplant only the
 # confirm_reminder).
 REMINDED = (BESTAETIGT, DURCHGEFUEHRT)
@@ -289,13 +299,17 @@ def _base() -> str:
     return get_settings().public_url or ""
 
 
-def after_course_text(t: Appointment, days: int) -> str:
+def after_course_text(t: Appointment, days: int, same_day_sent: bool = False) -> str:
+    """The DM `days` after the Termin (0: the same day); the day-1 DM is a reminder instead of the
+    greeting when the same-day DM went out."""
     missing = after.gaps(t)
     what = " und ".join(
         x for x, gap in (("die Teilnehmenden", missing.counts), ("die Herkunft", missing.origins)) if gap
     )
     when = "gestern" if days == 1 else f"am {day_label(t.date)}"
-    if days == AFTER_DAYS[0]:
+    if days == 0:
+        lead = f"Wie lief *{title(t)}* heute ({place_label(t)})? Bitte trag noch {what} ein."
+    elif days == AFTER_DAYS[0] and not same_day_sent:
         lead = f"Hallo! Wie lief *{title(t)}* {when} ({place_label(t)})? Bitte trag noch {what} ein."
     elif days == AFTER_DAYS[-1]:
         lead = f"Letzte Erinnerung: Für *{title(t)}* {when} ({place_label(t)}) fehlen noch {what}."
@@ -401,8 +415,50 @@ def _reachable(person: Person | None) -> bool:
     return person is not None and person.active and bool(person.slack_id)
 
 
-def after_course_due(session: Session, today: dt.date) -> list[tuple[Appointment, int]]:
-    """Termine whose lead gets the DM today, with the days since the Termin."""
+def _after_key(t: Appointment, days: int) -> str:
+    return f"{AFTER_COURSE}:{t.id}:{t.date.isoformat()}:{days}"
+
+
+def _wants_after_course(t: Appointment) -> bool:
+    return _reachable(t.lead) and after.open_for_entry(t) and after.gaps(t).any
+
+
+def same_day_at(t: Appointment) -> dt.datetime | None:
+    """When the same-day DM is due (local, naive), or None when that would be too late in the day."""
+    if t.end_time is not None:
+        at = dt.datetime.combine(t.date, t.end_time) + SAME_DAY_DELAY
+    else:
+        at = dt.datetime.combine(t.date, SAME_DAY_UNTIMED)
+        if t.start_time is not None:  # an evening Termin with only a start: not before it began
+            at = max(at, dt.datetime.combine(t.date, t.start_time) + SAME_DAY_DELAY)
+    if at.date() != t.date or at.time() >= SEND_UNTIL:
+        return None
+    return at
+
+
+def after_course_today_due(session: Session, now: dt.datetime) -> list[Appointment]:
+    """Today's Termine whose lead gets the same-day DM at local time `now` (WM-166)."""
+    local = now.astimezone(LOCAL).replace(tzinfo=None)
+    found = session.scalars(
+        _load(select(Appointment))
+        .where(
+            Appointment.stage.in_(REMINDED),
+            Appointment.date == local.date(),
+            Appointment.lead_id.is_not(None),
+        )
+        .order_by(Appointment.end_time.nulls_last(), Appointment.id)
+    )
+    due = []
+    for t in found:
+        at = same_day_at(t)
+        if at is not None and at <= local and _wants_after_course(t):
+            due.append(t)
+    return due
+
+
+def after_course_due(session: Session, today: dt.date) -> list[tuple[Appointment, int, bool]]:
+    """Termine whose lead gets the 09:00 DM today, with the days since the Termin and whether the
+    same-day DM went out (sent, or unclear: it may have arrived)."""
     earliest = today - dt.timedelta(days=max(AFTER_DAYS))
     found = session.scalars(
         _load(select(Appointment))
@@ -417,9 +473,14 @@ def after_course_due(session: Session, today: dt.date) -> list[tuple[Appointment
     due = []
     for t in found:
         days = (today - t.date).days
-        if days in AFTER_DAYS and _reachable(t.lead) and after.open_for_entry(t) and after.gaps(t).any:
-            due.append((t, days))
+        if days in AFTER_DAYS and _wants_after_course(t):
+            due.append((t, days, days == 1 and _same_day_sent(session, t)))
     return due
+
+
+def _same_day_sent(session: Session, t: Appointment) -> bool:
+    status = session.scalar(select(SlackMessage.status).where(SlackMessage.key == _after_key(t, 0)))
+    return status in (SENT, UNCLEAR)
 
 
 def confirm_reminders_due(session: Session, today: dt.date) -> list[tuple[Appointment, hints.Option, int]]:
@@ -528,23 +589,45 @@ def send_after_course(now: dt.datetime) -> str:
         return _too_late(SLACK_MORNING, now, "after-course DMs")
     with get_sessionmaker()() as session:
         due = [
-            (t, days, t.lead.slack_id, t.lead_id, after_course_text(t, days))
-            for t, days in after_course_due(session, today)
+            (t.id, _after_key(t, days), t.lead.slack_id, t.lead_id, after_course_text(t, days, same_day))
+            for t, days, same_day in after_course_due(session, today)
         ]
+    return _deliver_after_course(client, now, due, "after-course DMs")
+
+
+def send_after_course_today(now: dt.datetime) -> str:
+    """The same-day DM, 30 minutes after the Termin's end (WM-166). Runs every 15 minutes; it sends
+    only for today's Termine and only before SEND_UNTIL, so a retry never sends at night."""
+    client, off = _ready(AFTER_COURSE)
+    if client is None:
+        return off or ""
+    if now.astimezone(LOCAL).time() >= SEND_UNTIL:
+        return "after the send window; nothing sent"
+    with get_sessionmaker()() as session:
+        due = [
+            (t.id, _after_key(t, 0), t.lead.slack_id, t.lead_id, after_course_text(t, 0))
+            for t in after_course_today_due(session, now)
+        ]
+    if not due:
+        return "no same-day after-course DMs due"
+    return _deliver_after_course(client, now, due, "same-day after-course DMs")
+
+
+def _deliver_after_course(client: Client, now: dt.datetime, due: list, what: str) -> str:
     outcome = Outcome()
-    for t, days, slack_id, person_id, text in due:
+    for t_id, key, slack_id, person_id, text in due:
         deliver(
             client,
             outcome,
             now,
-            key=f"{AFTER_COURSE}:{t.id}:{t.date.isoformat()}:{days}",
+            key=key,
             kind=AFTER_COURSE,
             channel=slack_id,
             text=text,
-            appointment_id=t.id,
+            appointment_id=t_id,
             person_id=person_id,
         )
-    return _done(outcome, "after-course DMs")
+    return _done(outcome, what)
 
 
 def send_confirm_reminders(now: dt.datetime) -> str:

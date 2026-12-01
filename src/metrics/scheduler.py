@@ -169,6 +169,13 @@ def slack_after_course(now: datetime) -> str:
     return messages.send_after_course(now)
 
 
+def slack_after_course_today(now: datetime) -> str:
+    """The same-day DM to the lead, 30 minutes after the Termin's end (WM-166)."""
+    from metrics import messages
+
+    return messages.send_after_course_today(now)
+
+
 def slack_confirm_reminder(now: datetime) -> str:
     """The DM to the lead 7 and 2 days before a Termin that is still Geplant (WM-165)."""
     from metrics import messages
@@ -216,6 +223,7 @@ JOBS: tuple[Job, ...] = (
     Job("login-sessions", Daily(time(4, 0)), prune_login_sessions),
     # Slack messages (WM-130): after the stage moves and the hints, so they see today's state.
     Job("slack-after-course", SLACK_MORNING, slack_after_course),
+    Job("slack-after-course-today", Every(timedelta(minutes=15)), slack_after_course_today),
     Job("slack-weekly-status", SLACK_MORNING, slack_weekly_status),
     Job("slack-confirm-reminder", SLACK_MORNING, slack_confirm_reminder),
     Job("slack-reminders", SLACK_AFTERNOON, slack_reminders),
