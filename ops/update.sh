@@ -41,10 +41,11 @@ echo "==> Installed: ${CURRENT:-nothing}, installing: $VERSION"
 
 if [[ -n "$(docker compose ps --quiet --status running db 2>/dev/null)" ]]; then
   mkdir -p backups && chmod 700 backups
-  umask 077
   DUMP="backups/before-${VERSION}-$(date +%Y%m%d-%H%M%S).dump"
   echo "==> Database dump: $DUMP"
-  docker compose exec -T db pg_dump --username metrics --dbname metrics --format custom >"$DUMP"
+  # The umask only for the dump: a umask left at 077 would make the checkout below write files the
+  # app (uid 10001) cannot read in the image.
+  (umask 077 && docker compose exec -T db pg_dump --username metrics --dbname metrics --format custom >"$DUMP")
   [[ -s "$DUMP" ]] || die "database dump is empty, stopping before any change"
 else
   echo "==> Database not running yet: no dump (first install)"
