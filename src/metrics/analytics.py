@@ -161,15 +161,17 @@ class PersonCount:
 def count_by_lead(session: Session, filters: Filters, today: date, school_year_start_month: int):
     """Held Termine per lead, with all filters applied."""
     query, _ = select_held(
-        select(Person.slack_id, Person.name, Person.image.is_not(None), func.count()).group_by(Person.id),
+        select(
+            Person.slack_id, Person.name, Person.short_name, Person.image.is_not(None), func.count()
+        ).group_by(Person.id),
         filters,
         today,
         school_year_start_month,
     )
     query = query.outerjoin(Person, Appointment.lead_id == Person.id)
     return [
-        PersonCount(slack_id or name, name, bool(has_image), count)
-        for slack_id, name, has_image, count in session.execute(query)
+        PersonCount(slack_id or name, short, bool(has_image), count)
+        for slack_id, name, short, has_image, count in session.execute(query)
     ]
 
 

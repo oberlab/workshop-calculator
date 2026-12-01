@@ -251,7 +251,7 @@ def appointment_snapshot(t: Appointment) -> dict[str, str]:
         "duration_hours": _show(t.duration_hours),
         "alternatives": ", ".join(_show(a.date) for a in t.alternatives),
         "lead": _entry(t.lead),
-        "support": ", ".join(sorted(p.name for p in t.support)),
+        "support": ", ".join(sorted(p.short_name for p in t.support)),
         "equipment": equipment.text(t.equipment),
         **{name: _show(getattr(t, name)) for name, _ in PARTICIPANT_FIELDS},
         "origins": "; ".join(f"{o.municipality} {o.participants}" for o in t.origins),
@@ -611,8 +611,8 @@ def summary(t: Appointment) -> str:
         f"{_show(t.start_time)}–{_show(t.end_time)}" if t.start_time else "",
         t.place.name if t.place else "ohne Ort",
         f"Kontext {t.context.name}" if t.context else "",
-        f"Leitung {t.lead.name}" if t.lead else "",
-        f"Unterstützung {', '.join(p.name for p in t.support)}" if t.support else "",
+        f"Leitung {t.lead.short_name}" if t.lead else "",
+        f"Unterstützung {', '.join(p.short_name for p in t.support)}" if t.support else "",
         f"Kalender {t.calendar_uid}" if t.calendar_uid else "",
     ]
     return ", ".join(p for p in parts if p)

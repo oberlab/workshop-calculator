@@ -271,8 +271,8 @@ def place_label(t: Appointment, with_address: bool = False) -> str:
 
 
 def team_label(t: Appointment) -> str:
-    names = [f"{t.lead.name} (Kursleitung)"] if t.lead else []
-    names += [p.name for p in t.support]
+    names = [f"{t.lead.short_name} (Kursleitung)"] if t.lead else []
+    names += [p.short_name for p in t.support]
     return escape(", ".join(names)) if names else "noch niemand"
 
 
@@ -340,7 +340,12 @@ def weekly_text(monday: dt.date, figures: WeeklyFigures) -> str:
         lines.append(f"*Termine diese Woche ({len(figures.termine)})*")
         for t in figures.termine:
             when = f"{day_label(t.date)} {t.start_time:%H:%M}" if t.start_time else day_label(t.date)
-            parts = [when, f"*{title(t)}*", place_label(t), escape(t.lead.name) if t.lead else "ohne Leitung"]
+            parts = [
+                when,
+                f"*{title(t)}*",
+                place_label(t),
+                escape(t.lead.short_name) if t.lead else "ohne Leitung",
+            ]
             stage = " _(geplant)_" if t.stage == GEPLANT else ""
             lines.append("• " + " · ".join(parts) + stage)
     else:

@@ -452,7 +452,7 @@ def expected_event(
     if not (t.date and t.start_time and t.end_time):
         return None
     status = {GEPLANT: "TENTATIVE", ABGESAGT: "CANCELLED"}.get(t.stage, "CONFIRMED")
-    names = lambda role: ", ".join(p.name for p, r in _team(t) if r == role) or "–"  # noqa: E731
+    names = lambda role: ", ".join(p.short_name for p, r in _team(t) if r == role) or "–"  # noqa: E731
     lines = [
         f"Kontext: {t.context.name if t.context else '–'}",
         f"Klasse/Alter: {t.class_age_text or '–'}",
@@ -488,7 +488,7 @@ def expected_event(
             event.attendees.append(
                 Attendee(
                     person.email,
-                    person.name,
+                    person.short_name,
                     old.partstat if old and not moved else "NEEDS-ACTION",
                     "CHAIR" if role == "Kursleitung" else "REQ-PARTICIPANT",
                 )
@@ -947,6 +947,6 @@ def _check_public(session: Session, termine: list[Appointment], today: dt.date, 
 def responses(t: Appointment) -> list[tuple[str, str, str]]:
     """(name, e-mail, German answer) of the invited people, for the course page."""
     return [
-        (r.person.name if r.person else r.email, r.email, PARTSTATS.get(r.partstat, r.partstat))
+        (r.person.short_name if r.person else r.email, r.email, PARTSTATS.get(r.partstat, r.partstat))
         for r in t.calendar_responses
     ]

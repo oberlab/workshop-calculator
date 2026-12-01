@@ -108,7 +108,9 @@ def team_hours(session: Session, filters: Filters, today: date, school_year_star
             people.setdefault(person.id, person)
             cells.setdefault(person.id, [Hours() for _ in bins])[i].add(role, hours)
             totals[i].add(role, hours)
-    rows = [PersonHours(p, cells[p.id]) for p in sorted(people.values(), key=lambda p: p.name.casefold())]
+    rows = [
+        PersonHours(p, cells[p.id]) for p in sorted(people.values(), key=lambda p: p.short_name.casefold())
+    ]
     return TeamHours(bins, rows, totals)
 
 

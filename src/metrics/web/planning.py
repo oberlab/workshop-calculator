@@ -337,7 +337,7 @@ def _pickable(session: Session, t: Appointment) -> list[Person]:
     people = {p.id: p for p in lists.choices(session, lists.PEOPLE)}
     for p in ([t.lead] if t.lead else []) + list(t.support):
         people.setdefault(p.id, p)
-    return sorted(people.values(), key=lambda p: p.name.casefold())
+    return sorted(people.values(), key=lambda p: p.short_name.casefold())
 
 
 @dataclass(frozen=True)
@@ -885,7 +885,7 @@ def calendar_context(request: Request, t: Appointment) -> dict:
         "on": calendar is not None,
         "invitations": bool(calendar and calendar.organizer),
         "responses": caldav.responses(t) if t.id else [],
-        "uninvited": [p.name for p in caldav.uninvited(t)] if t.id else [],
+        "uninvited": [p.short_name for p in caldav.uninvited(t)] if t.id else [],
         "changes": None,
         "error": None,
         "has_times": bool(t.date and t.start_time and t.end_time),

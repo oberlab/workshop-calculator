@@ -222,7 +222,7 @@ def test_done_when_a_vacation_flags_the_termin_and_a_withdrawal_clears_it(team, 
     stored = db.scalars(hint).one()
     assert (stored.level, stored.text) == (
         hints.KRITISCH,
-        f"Jo Probe ist am {t.date:%d.%m.%Y} abwesend (Kimai)",
+        f"Jo ist am {t.date:%d.%m.%Y} abwesend (Kimai)",
     )
     # The team pickers mark Jo that day; "Wer ist frei?" agrees.
     assert workflow.busy_people(db, t.date, None, None)[jo.id] == "abwesend (Kimai)"
@@ -279,7 +279,7 @@ def test_done_when_changed_weekly_hours_change_the_workload_bars(team, fake):
     assert (entry.old_value, Decimal(entry.new_value), entry.changed_by) == ("20.00", hours, "kimai")
     # The capacity hint follows at once for Kim's Termine in planning that week.
     flagged = db.scalars(sa.select(StoredHint.text).where(StoredHint.rule == "ueber-kapazitaet")).all()
-    assert any(text.startswith("Kim Beispiel:") for text in flagged)
+    assert any(text.startswith("Kim:") for text in flagged)
 
 
 def test_manual_assignment_before_email(team, fake):

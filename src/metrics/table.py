@@ -152,7 +152,7 @@ def rows(
         Place.school_type,
         Place.municipality,
         Format.name,
-        lead.name,
+        lead.short_name,
         metrics.counted_participants.label("counted"),
     )
     query = query.outerjoin(lead, Appointment.lead_id == lead.id)
@@ -162,10 +162,10 @@ def rows(
     ids, _ = _selection(filters, choice, today, school_year_start_month, Appointment.id)
     support = defaultdict(list)
     for appointment_id, name in session.execute(
-        select(appointment_support.c.appointment_id, Person.name)
+        select(appointment_support.c.appointment_id, Person.short_name)
         .join(Person, Person.id == appointment_support.c.person_id)
         .where(appointment_support.c.appointment_id.in_(ids.scalar_subquery()))
-        .order_by(Person.name)
+        .order_by(Person.short_name)
     ):
         support[appointment_id].append(name)
     school_types = analytics.school_type_labels(session)

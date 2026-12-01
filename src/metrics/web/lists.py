@@ -32,7 +32,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from metrics import contacts, equipment, hints, lists
-from metrics.db import CONFIRMED, MERGED, PROPOSED, Contact, get_sessionmaker
+from metrics.db import CONFIRMED, MERGED, PROPOSED, Contact, get_sessionmaker, split_name
 from metrics.instance import get_instance
 from metrics.web import sessions
 from metrics.web.common import TIMEZONE, current_login, page, templates
@@ -182,6 +182,7 @@ def _list_page(
                 label="Zusammenführen in",
                 allow_new=False,
                 without=entry.id,
+                full_names=True,
             )
         filter_query = urlencode(
             [("q", query)] * bool(query)
@@ -204,7 +205,7 @@ def _list_page(
             "merge_picker": merge_picker,
             "entries": entries,
             "describe": {e.id: lists.describe(e, types) for e in entries},
-            "labels": {e.id: lists.label(e) for e in entries},
+            "labels": {e.id: lists.full_label(e) for e in entries},
             "usage": used,
             "problems": problems,
             "query": query,
@@ -214,8 +215,8 @@ def _list_page(
             "gaps": gaps,
             "detail": detail,
             "needs": needs,
-            "detail_label": lists.label(detail.entry) if detail else None,
-            "merged_label": lists.label(detail.merged_into) if detail and detail.merged_into else None,
+            "detail_label": lists.full_label(detail.entry) if detail else None,
+            "merged_label": lists.full_label(detail.merged_into) if detail and detail.merged_into else None,
             "new": params.get("neu") == "1" or new_values is not None,
             "new_values": new_values or {},
             "new_errors": errors if new_values is not None else {},
@@ -507,7 +508,8 @@ def _picker(
 
 
 def _search_text(entry) -> str:
-    """What typing in the picker matches besides the shown text: a place's address and municipality."""
+    """What typing in the picker matches besides the shown text: a place's address and municipality.
+    Not a person's full name: the team part shows only the short name, also in the page source."""
     return " ".join(x for x in (getattr(entry, "address", None), getattr(entry, "municipality", None)) if x)
 
 
@@ -521,6 +523,7 @@ def picker_context(
     label: str | None = None,
     allow_new: bool = True,
     without: int | None = None,
+    full_names: bool = False,
 ) -> dict:
     """What the `picker` macro needs; page routes call this to render a picker inside their form."""
     selected = next((e for e in entries if e.id == selected_id), None)
@@ -531,7 +534,8 @@ def picker_context(
         "options": [
             (
                 e.id,
-                lists.label(e) + ("" if e.status == CONFIRMED else f" ({e.status})"),
+                (lists.full_label(e) if full_names else lists.label(e))
+                + ("" if e.status == CONFIRMED else f" ({e.status})"),
                 e.status,
                 _search_text(e),
             )
@@ -552,12 +556,16 @@ def picker(kind: str, request: Request):
     field = params.get("feld") or ""
     # `name`: what was typed in the picker before "neu vorschlagen" (WM-101), to start the proposal.
     typed = (params.get("name") or "").strip()[:200]
+    kind_ = _kind(kind)
+    start = {"name": typed}
+    if kind_ is lists.PEOPLE:
+        start = dict(zip(("first_name", "last_name"), split_name(typed), strict=True))
     return _picker(
         request,
-        _kind(kind),
+        kind_,
         selected_id=_int(params.get(field)),
         open_new=params.get("neu") == "1",
-        values={"name": typed} if typed else None,
+        values=start if typed else None,
     )
 
 

@@ -38,7 +38,9 @@ from sqlalchemy import (
     UniqueConstraint,
     case,
     create_engine,
+    event,
     func,
+    inspect,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
@@ -214,13 +216,22 @@ class FormatEquipment(Base):
 
 
 class Person(Base):
-    """Person: a team member, or a legacy first name without a Slack user (inactive)."""
+    """Person: a team member, or a legacy first name without a Slack user (inactive).
+
+    First and last name are the person's name; `name` is the full name made from them (kept in step
+    by `_sync_person_names`, so a writer that only knows one name string still works). The team
+    part shows `short_name`, the optional display name or else the first name, so full names stay on
+    the Personen page and in the person's own calendar invitation (Alex, 2026-12-01).
+    """
 
     __tablename__ = "people"
     __table_args__ = _list_checks("people")
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(Text)
+    first_name: Mapped[str] = mapped_column(Text)
+    last_name: Mapped[str | None] = mapped_column(Text)
+    display_name: Mapped[str | None] = mapped_column(Text)
     slack_id: Mapped[str | None] = mapped_column(String(32), unique=True)
     email: Mapped[str | None] = mapped_column(Text, unique=True)
     kimai_user: Mapped[str | None] = mapped_column(Text)
@@ -252,6 +263,49 @@ class Person(Base):
     def key(self) -> str:
         """The key the analysis has always used: the Slack user ID, else the recorded name."""
         return self.slack_id or self.name
+
+    @hybrid_property
+    def short_name(self) -> str:
+        """How the team part names the person: the display name, else the first name."""
+        return self.display_name or self.first_name or self.name
+
+    @short_name.inplace.expression
+    @classmethod
+    def _short_name_expression(cls):
+        return func.coalesce(func.nullif(cls.display_name, ""), cls.first_name)
+
+    @property
+    def initials(self) -> str:
+        """For the avatar: first letters of first and last name."""
+        parts = [p for p in (self.first_name, self.last_name) if p] or (self.name or "?").split()
+        return "".join(p[:1] for p in (parts[0], parts[-1]) if p) if len(parts) > 1 else parts[0][:1]
+
+
+def split_name(name: str | None) -> tuple[str, str | None]:
+    """First and last name from one name string: the first word, and the rest (or None)."""
+    first, _, last = (name or "").strip().partition(" ")
+    return first, last.strip() or None
+
+
+def join_name(first: str | None, last: str | None) -> str:
+    return " ".join(p for p in (first, last) if p)
+
+
+@event.listens_for(Session, "before_flush")
+def _sync_person_names(session: Session, _context, _instances) -> None:
+    """Keep `Person.name` and first/last name in step: changed parts make the full name, a changed
+    full name (or a new person with only a name) gives the parts."""
+    for person in [*session.new, *session.dirty]:
+        if not isinstance(person, Person):
+            continue
+        state = inspect(person)
+        parts = any(state.attrs[a].history.has_changes() for a in ("first_name", "last_name"))
+        if parts and person.first_name:
+            person.first_name = person.first_name.strip()
+            person.last_name = (person.last_name or "").strip() or None
+            person.name = join_name(person.first_name, person.last_name)
+        elif state.attrs.name.history.has_changes() or not person.first_name:
+            person.first_name, person.last_name = split_name(person.name)
 
 
 class Absence(Base):

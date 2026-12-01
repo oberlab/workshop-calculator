@@ -312,7 +312,7 @@ def table(
             everyone.setdefault(person.id, person)
     absent = absences(session, days[0], end, own)
     rows = []
-    for person in sorted(everyone.values(), key=lambda p: p.name.casefold()):
+    for person in sorted(everyone.values(), key=lambda p: p.short_name.casefold()):
         cells = [found.get((person.id, monday)) or Cell(monday) for monday in days]
         for cell in cells:
             kinds = {

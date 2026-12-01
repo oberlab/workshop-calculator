@@ -39,7 +39,10 @@ def sync_instructors(session: Session, token: str, names: bool = True) -> tuple[
             error = f"{result.get('error')} {result.get('needed', '')}"
             raise RuntimeError(f"users.info failed for {person.slack_id}: {error}")
         profile = result["user"].get("profile", {})
-        if names:
+        if names and (first := (profile.get("first_name") or "").strip()):
+            # Slack keeps first and last name apart; the display name stays an admin's choice.
+            person.first_name, person.last_name = first, (profile.get("last_name") or "").strip() or None
+        elif names:
             person.name = profile.get("real_name") or result["user"].get("real_name") or person.slack_id
         if url := profile.get("image_192"):
             person.image, person.image_type = _download(url)

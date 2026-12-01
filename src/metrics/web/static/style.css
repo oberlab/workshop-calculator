@@ -886,6 +886,8 @@ table.changes thead th { color: var(--text-muted); font-weight: 700; }
 .list-detail { display: grid; gap: 20px; align-items: start; }
 .list-detail.has-detail { grid-template-columns: minmax(0, 1fr) minmax(0, 440px); }
 .list-pane .table a[aria-current="true"] { font-weight: 700; }
+.former-people { margin-top: 1rem; }
+.former-people > summary { cursor: pointer; color: var(--text-muted); font-weight: 600; padding: .5rem 0; }
 .detail-pane { display: grid; gap: 14px; overflow-wrap: anywhere; }
 .detail-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 .entry-form { display: grid; gap: 12px; }

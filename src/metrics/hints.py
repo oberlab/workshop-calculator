@@ -213,7 +213,7 @@ def _has_class_age(t: Appointment) -> bool:
 
 def _team(t: Appointment) -> dict[int, str]:
     people = ([t.lead] if t.lead else []) + list(t.support)
-    return {p.id: p.name for p in people}
+    return {p.id: p.short_name for p in people}
 
 
 def _title(t: Appointment, *, by_id: bool = False) -> str:
@@ -488,11 +488,11 @@ def above_capacity(t: Appointment, facts: Facts):
         return []
     found = []
     people = ([t.lead] if t.lead else []) + list(t.support)
-    for person in sorted({p.id: p for p in people}.values(), key=lambda p: p.name.casefold()):
+    for person in sorted({p.id: p for p in people}.values(), key=lambda p: p.short_name.casefold()):
         hours = facts.week_hours.get((person.id, monday))
         if person.weekly_hours and hours is not None and hours > person.weekly_hours:
             found.append(
-                f"{person.name}: in KW {monday.isocalendar().week} {_hours(hours)} Std. geschätzt, "
+                f"{person.short_name}: in KW {monday.isocalendar().week} {_hours(hours)} Std. geschätzt, "
                 f"Wochenstunden {_hours(person.weekly_hours)}"
             )
     return found
@@ -509,11 +509,11 @@ def person_absent(t: Appointment, facts: Facts):
         return []
     found = []
     people = ([t.lead] if t.lead else []) + list(t.support)
-    for person in sorted({p.id: p for p in people}.values(), key=lambda p: p.name.casefold()):
+    for person in sorted({p.id: p for p in people}.values(), key=lambda p: p.short_name.casefold()):
         away = facts.absent.get(person.id, {}).get(t.date)
         if away is not None:
             half = "halbtags " if away.half_day else ""
-            found.append(f"{person.name} ist am {t.date:%d.%m.%Y} {half}abwesend (Kimai)")
+            found.append(f"{person.short_name} ist am {t.date:%d.%m.%Y} {half}abwesend (Kimai)")
     return found
 
 
@@ -613,9 +613,11 @@ def not_in_calendar(t: Appointment, facts: Facts):
 @rule("einladung-abgelehnt", WICHTIG, "Einladung abgelehnt", stages=PLANNED)
 def invitation_declined(t: Appointment, facts: Facts):
     """A person of the team declined the calendar invitation (PARTSTAT=DECLINED, read by the check)."""
-    team = {p.id: p.name for p in ([t.lead] if t.lead else []) + list(t.support)}
+    team = {p.id: p.short_name for p in ([t.lead] if t.lead else []) + list(t.support)}
     emails = {
-        (p.email or "").lower(): p.name for p in ([t.lead] if t.lead else []) + list(t.support) if p.email
+        (p.email or "").lower(): p.short_name
+        for p in ([t.lead] if t.lead else []) + list(t.support)
+        if p.email
     }
     found = []
     for r in t.calendar_responses:

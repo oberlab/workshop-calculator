@@ -78,10 +78,15 @@ def test_the_team_still_picks_and_proposes_people(team_people, seeded, monkeypat
     assert picked.status_code == 200 and f'<option value="{kim.id}" selected>' in picked.text
     proposed = team.post(
         "/stammdaten/personen/auswahl?feld=lead_id",
-        data={"neu-lead_id-name": "Nora", "neu-lead_id-email": "nora@example.org"},
+        data={
+            "neu-lead_id-first_name": "Nora",
+            "neu-lead_id-last_name": "Berg",
+            "neu-lead_id-email": "nora@example.org",
+        },
     )
-    assert proposed.status_code == 200 and "vorgeschlagen" in proposed.text
-    assert _people(seeded)["Nora"].email == "nora@example.org"
+    assert proposed.status_code == 200 and "vorgeschlagen" in proposed.text and "Berg" not in proposed.text
+    nora = _people(seeded)["Nora Berg"]
+    assert (nora.first_name, nora.last_name, nora.email) == ("Nora", "Berg", "nora@example.org")
 
 
 def test_the_generic_list_routes_never_serve_people():
@@ -154,10 +159,12 @@ def test_a_person_can_be_confirmed_without_slack_id(seeded, monkeypatch):
 
 def test_proposals_from_the_personen_page(seeded, monkeypatch):
     admin = _admin(monkeypatch)
-    bad = admin.post("/stammdaten/personen", data={"name": "Nora", "email": "nora@"})
+    bad = admin.post("/stammdaten/personen", data={"first_name": "Nora", "email": "nora@"})
     assert bad.status_code == 422 and "Keine gültige E-Mail-Adresse." in bad.text
     created = admin.post(
-        "/stammdaten/personen", data={"name": "Nora", "email": "nora@example.org"}, follow_redirects=False
+        "/stammdaten/personen",
+        data={"first_name": "Nora", "email": "nora@example.org"},
+        follow_redirects=False,
     )
     assert created.status_code == 303
     assert _people(seeded)["Nora"].email == "nora@example.org"
@@ -196,3 +203,45 @@ def test_sync_pictures_only_keeps_the_names(db, monkeypatch):
     assert person.photo == f"/personen/{person.id}/bild"
     instructors.sync_instructors(db, "token")
     assert person.name == "Kim Slack"  # the default, as before
+
+
+def test_first_last_and_display_name_stay_in_step(db):
+    """First and last name make the full name; one name string gives the parts; the team part
+    shows the display name or else the first name (Alex, 2026-12-01)."""
+    andrea = Person(name="Andrea Huber", status=CONFIRMED)
+    single = Person(name="Sepp", status=CONFIRMED)
+    built = Person(first_name=" Kim ", last_name="Van der Berg", status=CONFIRMED)
+    db.add_all([andrea, single, built])
+    db.flush()
+    assert (andrea.first_name, andrea.last_name, andrea.short_name) == ("Andrea", "Huber", "Andrea")
+    assert (single.first_name, single.last_name, single.initials) == ("Sepp", None, "S")
+    assert (built.name, built.first_name, built.initials) == ("Kim Van der Berg", "Kim", "KV")
+    andrea.last_name = "Huber-Maier"
+    andrea.display_name = "Andi"
+    db.flush()
+    assert (andrea.name, andrea.short_name) == ("Andrea Huber-Maier", "Andi")
+    assert lists.label(andrea) == "Andi" and lists.full_label(andrea) == "Andrea Huber-Maier (Andi)"
+    shown = dict(db.execute(sa.select(Person.id, Person.short_name)).all())
+    assert (shown[andrea.id], shown[single.id]) == ("Andi", "Sepp")
+
+
+def test_the_team_part_shows_only_short_names(team_people, seeded, monkeypatch):
+    """Planning lists, pickers and the Team page never show the last name; the Personen page does."""
+    kim = team_people["Kim"]
+    kim.last_name = "Muster"
+    seeded.commit()
+    team = _team(monkeypatch)
+    for path in ("/planung", "/team", f"/stammdaten/personen/auswahl?feld=lead_id&lead_id={kim.id}"):
+        html = team.get(path).text
+        assert "Muster" not in html, path
+    assert "Kim Muster" in _admin(monkeypatch).get(f"/stammdaten/personen?id={kim.id}").text
+
+
+def test_former_members_are_folded_away(team_people, monkeypatch):
+    """People no longer in the team sit in a closed section, open only when one of them is shown."""
+    admin = _admin(monkeypatch)
+    html = admin.get("/stammdaten/personen").text
+    folded = html.split('<details class="former-people">')[1].split("</details>")[0]
+    assert "Nicht mehr im Team (1)" in folded and ">Max</a>" in folded and ">Kim</a>" not in folded
+    max_id = team_people["Max"].id
+    assert '<details class="former-people" open>' in admin.get(f"/stammdaten/personen?id={max_id}").text

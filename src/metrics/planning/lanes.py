@@ -88,7 +88,7 @@ def weeks(
     result = [Week(start + dt.timedelta(weeks=i)) for i in range(((end - start).days // 7) + 1)]
     for week in result:
         for person in people:
-            _lane(week, person.name, person)
+            _lane(week, person.short_name, person)
     for t in sorted(appointments, key=sort_key):
         if t.date is None or not start <= t.date <= end:
             continue
@@ -100,7 +100,7 @@ def weeks(
         if not people and only is None:
             _lane(week, NO_TEAM, None).days[weekday].append(Item(t, None))
         for person, role in people:
-            _lane(week, person.name, person).days[weekday].append(Item(t, role))
+            _lane(week, person.short_name, person).days[weekday].append(Item(t, role))
     for week in result:
         for lane in week.lanes:
             away = (absences or {}).get(lane.person.id, {}) if lane.person else {}

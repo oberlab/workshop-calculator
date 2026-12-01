@@ -29,9 +29,15 @@
 
 {# Avatar with initials (or a picture); the colour follows the name. size: "sm", "lg" or none. #}
 {% macro avatar(name, size=none, image=none, label=false) -%}
+{# name: a text (the login) or a person, who shows with the short name (Person.short_name). #}
+{% if name is not string and name is not none %}
+{% set tone = name.name|avatar_tone %}{% set initials = name.initials|upper %}{% set name = name.short_name %}
+{% else %}
 {% set parts = (name or "?").split() %}
 {% set initials = (parts[0][:1] ~ (parts[-1][:1] if parts|length > 1 else "")) | upper %}
-<span class="avatar tone-{{ name|avatar_tone }}{{ ' avatar-' ~ size if size }}"{% if label %} role="img" aria-label="{{ name }}" title="{{ name }}"{% else %} aria-hidden="true"{% endif %}>{% if image %}<img src="{{ image }}" alt="">{% else %}{{ initials }}{% endif %}</span>
+{% set tone = name|avatar_tone %}
+{% endif %}
+<span class="avatar tone-{{ tone }}{{ ' avatar-' ~ size if size }}"{% if label %} role="img" aria-label="{{ name }}" title="{{ name }}"{% else %} aria-hidden="true"{% endif %}>{% if image %}<img src="{{ image }}" alt="">{% else %}{{ initials }}{% endif %}</span>
 {%- endmacro %}
 
 {# Field: a labelled input. type "textarea" gives a text area. help and error show below;

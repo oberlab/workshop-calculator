@@ -121,10 +121,22 @@ class ListError(ValueError):
 
 
 def label(entry) -> str:
-    """How an entry is named everywhere: a format with its category."""
+    """How an entry is named everywhere: a format with its category, a person by the short name
+    (display name or first name; the full name is `full_label`, for the Personen page)."""
     if isinstance(entry, Format):
         name = entry.name or "(ohne Kursname)"
         return f"{name} ({entry.category})" if entry.category else name
+    if isinstance(entry, Person):
+        return entry.short_name
+    return entry.name
+
+
+def full_label(entry) -> str:
+    """The label with a person's full name, and the display name if it differs from the first name."""
+    if not isinstance(entry, Person):
+        return label(entry)
+    if entry.display_name and entry.display_name != entry.first_name:
+        return f"{entry.name} ({entry.display_name})"
     return entry.name
 
 
@@ -545,7 +557,13 @@ FIELDS: dict[Kind, tuple[Field, ...]] = {
         Field("continuous", "Fortlaufend: jeder Termin zählt seine Teilnehmenden", "bool"),
     ),
     PEOPLE: (
-        Field("name", "Name", required=True),
+        Field("first_name", "Vorname", required=True),
+        Field("last_name", "Nachname"),
+        Field(
+            "display_name",
+            "Anzeigename",
+            help="Optional; so heißt die Person in der Planung, sonst mit dem Vornamen",
+        ),
         Field("email", "E-Mail", "email", help="Verknüpft die Anmeldung beim ersten Login"),
         Field("slack_id", "Slack-ID", help="Mitglieds-ID aus dem Slack-Profil, z. B. U012AB3CD"),
         Field("kimai_user", "Kimai-Nutzer"),
@@ -582,7 +600,7 @@ PROPOSAL_FIELDS: dict[Kind, tuple[str, ...]] = {
     PLACES: ("name", "is_school", "school_type", "address", "municipality"),
     CONTEXTS: ("name",),
     FORMATS: ("name", "category", "duration_hours"),
-    PEOPLE: ("name", "email"),
+    PEOPLE: ("first_name", "last_name", "email"),
     EQUIPMENT: ("name", "quantity", "note"),
 }
 
@@ -676,9 +694,9 @@ def parse(
             errors.setdefault(f.name, "Pflichtfeld")
     if not new:
         # Legacy formats may lack a course name (the unnamed format of a category), never both.
-        needed = ("name", "category") if kind is FORMATS else ("name",)
+        needed = {FORMATS: ("name", "category"), PEOPLE: ("first_name",)}.get(kind, ("name",))
         if all(not values.get(n) for n in needed):
-            errors.setdefault("name", "Pflichtfeld")
+            errors.setdefault(needed[0], "Pflichtfeld")
 
     if kind is PLACES:
         if values.get("is_school") and not values.get("school_type"):
@@ -746,7 +764,7 @@ def person_conflicts(session: Session, values: dict, exclude_id: int | None = No
         if exclude_id is not None:
             stmt = stmt.where(Person.id != exclude_id)
         if (other := session.scalars(stmt).first()) is not None:
-            errors[field] = f"Die {what} gehört schon zu „{label(other)}“."
+            errors[field] = f"Die {what} gehört schon zu „{full_label(other)}“."
     return errors
 
 
@@ -928,7 +946,7 @@ def merge(session: Session, kind: Kind, entry, target, by: str, reason: str | No
         raise ListError("Dieser Eintrag ist schon zusammengeführt.")
     if target is None or target.id == entry.id or target.status not in ACTIVE_STATUSES:
         raise ListError("Bitte einen anderen, aktiven Eintrag als Ziel wählen.")
-    text = f"zusammengeführt: „{label(entry)}“ in „{label(target)}“"
+    text = f"zusammengeführt: „{full_label(entry)}“ in „{full_label(target)}“"
     why = f"{text}: {reason}" if clean_name(reason) else text
     moved = 0
     if kind is PEOPLE:

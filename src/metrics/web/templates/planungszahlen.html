@@ -23,7 +23,7 @@
 {% call ui.table(["Person"] + hours.bins|map(attribute="label")|list + ["Summe"], caption="Geschätzte Arbeitsstunden pro Person und Zeitraum", class="hours-table") %}
 {% for row in hours.rows %}
 <tr data-person="{{ row.person.id }}">
-  <th scope="row">{{ row.person.name }}</th>
+  <th scope="row">{{ row.person.short_name }}</th>
   {% for cell in row.cells %}<td class="mono" data-hours="{{ cell.total }}">{% if cell.termine %}{{ number(cell.total) }}{% else %}<span class="muted">–</span>{% endif %}</td>{% endfor %}
   <td class="mono"><strong>{{ number(row.total) }}</strong></td>
 </tr>

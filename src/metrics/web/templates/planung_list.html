@@ -7,7 +7,7 @@
 {% block subheading %}<p class="subheading">Termine nach Woche. Die Phase steht am Termin; ein Klick öffnet den Kurs.</p>{% endblock %}
 
 {% macro team(t) -%}
-{% if t.lead or t.support %}<span class="team-names">{% if t.lead %}{{ ui.avatar(t.lead.name, "sm", image=t.lead.photo) }} {{ t.lead.name }}{% endif %}{% for p in t.support %}{{ ", " if loop.first and t.lead else (", " if not loop.first) }}{{ p.name }}{% endfor %}</span>{% else %}<span class="muted">kein Team</span>{% endif %}
+{% if t.lead or t.support %}<span class="team-names">{% if t.lead %}{{ ui.avatar(t.lead, "sm", image=t.lead.photo) }} {{ t.lead.short_name }}{% endif %}{% for p in t.support %}{{ ", " if loop.first and t.lead else (", " if not loop.first) }}{{ p.short_name }}{% endfor %}</span>{% else %}<span class="muted">kein Team</span>{% endif %}
 {%- endmacro %}
 
 {% macro when(t) -%}
@@ -29,7 +29,7 @@
       <select name="person">
         <option value="">Alle</option>
         <option value="ich"{% if params.person == "ich" %} selected{% endif %}>Meine Kurse{% if not me %} (Anmeldung nicht verknüpft){% endif %}</option>
-        {% for p in people %}<option value="{{ p.id }}"{% if params.person == p.id|string %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+        {% for p in people %}<option value="{{ p.id }}"{% if params.person == p.id|string %} selected{% endif %}>{{ p.short_name }}</option>{% endfor %}
       </select>
     </label>
     <label>von <input type="date" name="von" value="{{ params.von }}"></label>
@@ -38,7 +38,7 @@
       <select name="kontext"><option value="">Alle</option>{% for c in contexts %}<option value="{{ c.id }}"{% if params.kontext == c.id|string %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
     </label>
     <label>Ort
-      <select name="ort"><option value="">Alle</option>{% for p in places %}<option value="{{ p.id }}"{% if params.ort == p.id|string %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+      <select name="ort"><option value="">Alle</option>{% for p in places %}<option value="{{ p.id }}"{% if params.ort == p.id|string %} selected{% endif %}>{{ p.short_name }}</option>{% endfor %}</select>
     </label>
     <label>Kategorie
       <select name="kategorie"><option value="">Alle</option>{% for c in categories %}<option{% if params.kategorie == c %} selected{% endif %}>{{ c }}</option>{% endfor %}</select>

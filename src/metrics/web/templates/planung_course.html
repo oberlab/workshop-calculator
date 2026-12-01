@@ -133,7 +133,7 @@
             <label for="lead-select">Kursleitung</label>
             <select name="lead" id="lead-select" data-lead{% if not team_on %} disabled{% endif %}>
               <option value="">– niemand –</option>
-              {% for p in pickable %}<option value="{{ p.id }}" data-name="{{ p.name }}"{% if t.lead and t.lead.id == p.id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}
+              {% for p in pickable %}<option value="{{ p.id }}" data-name="{{ p.short_name }}"{% if t.lead and t.lead.id == p.id %} selected{% endif %}>{{ p.short_name }}</option>{% endfor %}
             </select>
             <span class="busy-note" data-lead-note></span>
           </div>
@@ -141,9 +141,9 @@
             <span id="support-label">Unterstützung</span>
             {% set support_ids = t.support|map(attribute="id")|list %}
             <details class="multi" data-support{% if not team_on %} inert{% endif %}>
-              <summary aria-labelledby="support-label support-summary"><span id="support-summary" data-support-summary>{% for p in t.support %}{{ p.name }}{{ ", " if not loop.last }}{% else %}– niemand –{% endfor %}</span></summary>
+              <summary aria-labelledby="support-label support-summary"><span id="support-summary" data-support-summary>{% for p in t.support %}{{ p.short_name }}{{ ", " if not loop.last }}{% else %}– niemand –{% endfor %}</span></summary>
               <div class="multi-options">
-                {% for p in pickable %}<label class="check" data-person="{{ p.id }}"><input type="checkbox" name="support" value="{{ p.id }}" data-name="{{ p.name }}"{% if p.id in support_ids %} checked{% endif %}{% if not team_on %} disabled{% endif %}> {{ p.name }} <span class="busy" data-busy></span></label>{% endfor %}
+                {% for p in pickable %}<label class="check" data-person="{{ p.id }}"><input type="checkbox" name="support" value="{{ p.id }}" data-name="{{ p.short_name }}"{% if p.id in support_ids %} checked{% endif %}{% if not team_on %} disabled{% endif %}> {{ p.short_name }} <span class="busy" data-busy></span></label>{% endfor %}
               </div>
             </details>
             <span class="busy-note" data-support-note></span>
@@ -293,7 +293,7 @@
         <td class="mono">{{ a.number or "–" }}</td>
         <td class="nowrap mono"><a href="/planung/{{ course.id }}?termin={{ a.id }}">{{ a.date|day }}</a></td>
         <td class="nowrap mono">{% if a.start_time %}{{ a.start_time.strftime("%H:%M") }}–{{ a.end_time.strftime("%H:%M") if a.end_time else "?" }}{% else %}–{% endif %}</td>
-        <td>{% if a.lead %}{{ ui.avatar(a.lead.name, "sm", image=a.lead.photo, label=true) }}{% endif %}{% for p in a.support %}{{ ui.avatar(p.name, "sm", image=p.photo, label=true) }}{% endfor %}{% if not a.lead and not a.support %}<span class="muted">–</span>{% endif %}</td>
+        <td>{% if a.lead %}{{ ui.avatar(a.lead, "sm", image=a.lead.photo, label=true) }}{% endif %}{% for p in a.support %}{{ ui.avatar(p, "sm", image=p.photo, label=true) }}{% endfor %}{% if not a.lead and not a.support %}<span class="muted">–</span>{% endif %}</td>
         <td>{{ ui.stage_pill(a.stage|stage_key, a.stage) }}{% if kept_by_termin.get(a.id) %} <span class="muted small" title="{% for label, own, now in kept_by_termin[a.id] %}{{ label }} „{{ own or '–' }}“{{ ', ' if not loop.last }}{% endfor %}">eigene Angaben</span>{% endif %}</td>
         <td class="mono">{{ a.participants_total if a.participants_total is not none else "–" }}</td>
         <td>{% if top %}{{ ui.hint_badge(badge[top.level], top.text|truncate(40)) }}{% endif %}</td>
@@ -322,7 +322,7 @@
             {% for d in (add.datum or [""]) %}<span class="alt-row"><input type="date" name="datum" value="{{ d }}" aria-label="Datum"> <button type="button" class="link-button" data-remove>entfernen</button></span>{% endfor %}
             {{ ui.button("+ Datum", kind="secondary", size="sm", attrs={"data-add-date": ""}) }}
           </div>
-          <p class="help">Die neuen Termine starten in „Geplant“ mit Uhrzeit und Team dieses Termins ({% if t.start_time %}{{ t.start_time.strftime("%H:%M") }}–{{ t.end_time.strftime("%H:%M") if t.end_time else "?" }}{% else %}ohne Uhrzeit{% endif %}{% if t.lead %}, {{ t.lead.name }}{% endif %}). Ferien werden nicht übersprungen.</p>
+          <p class="help">Die neuen Termine starten in „Geplant“ mit Uhrzeit und Team dieses Termins ({% if t.start_time %}{{ t.start_time.strftime("%H:%M") }}–{{ t.end_time.strftime("%H:%M") if t.end_time else "?" }}{% else %}ohne Uhrzeit{% endif %}{% if t.lead %}, {{ t.lead.short_name }}{% endif %}). Ferien werden nicht übersprungen.</p>
           {{ ui.button("Hinzufügen", type="submit") }}
         </form>
       </details>
@@ -386,14 +386,14 @@
             {{ ui.field("Beginn", "start_time", t.start_time.strftime("%H:%M") if t.start_time else none, type="time") }}
             {{ ui.field("Ende", "end_time", t.end_time.strftime("%H:%M") if t.end_time else none, type="time") }}
             <label class="field"><span>Kursleitung</span>
-              <select name="lead"><option value="">–</option>{% for p in c.people %}<option value="{{ p.id }}"{% if t.lead_id == p.id %} selected{% endif %}>{{ p.name }}</option>{% endfor %}</select>
+              <select name="lead"><option value="">–</option>{% for p in c.people %}<option value="{{ p.id }}"{% if t.lead_id == p.id %} selected{% endif %}>{{ p.short_name }}</option>{% endfor %}</select>
             </label>
           </div>
           <fieldset class="kinds">
             <legend class="field-label">Unterstützung</legend>
             <input type="hidden" name="team" value="1">
             {% set support_ids = t.support|map(attribute="id")|list %}
-            {% for p in c.people %}<label class="check"><input type="checkbox" name="support" value="{{ p.id }}"{% if p.id in support_ids %} checked{% endif %}> {{ p.name }}</label>{% endfor %}
+            {% for p in c.people %}<label class="check"><input type="checkbox" name="support" value="{{ p.id }}"{% if p.id in support_ids %} checked{% endif %}> {{ p.short_name }}</label>{% endfor %}
           </fieldset>
           <h3 class="field-label">Teilnehmende</h3>
           <div class="fields">

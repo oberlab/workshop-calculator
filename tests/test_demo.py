@@ -149,5 +149,6 @@ def test_every_page_shows_the_demo(db, instance, monkeypatch):
     ):
         assert client.get(path).status_code == 200, path
     mine = client.get("/mein-bereich").text
-    assert "Kim Beispiel" in mine and "Teilnehmende eintragen" in mine
+    # The team part names people by the short name only (Alex, 2026-12-01).
+    assert "Kim Beispiel" not in mine and "Teilnehmende eintragen" in mine
     assert "Calliope mini" in client.get("/kalender?spuren=material").text

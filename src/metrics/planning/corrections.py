@@ -106,7 +106,7 @@ def show(session: Session, name: str, value) -> str:
         return lists.label(entry) if entry is not None else f"#{value}"
     if name == "support":
         people = [session.get(Person, i) for i in value]
-        return ", ".join(sorted(p.name for p in people if p is not None))
+        return ", ".join(sorted(p.short_name for p in people if p is not None))
     if name == "origins":
         return "; ".join(f"{m} {n}" for m, n in value)
     if name == "date":
