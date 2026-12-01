@@ -146,6 +146,23 @@ def transfer_slack(args: argparse.Namespace) -> None:
         print("\nProbelauf (--dry-run): nichts gespeichert.")
 
 
+def backfill_origins(args: argparse.Namespace) -> None:
+    instance = get_instance()
+    try:
+        lists = transfer.read_archive(Path(args.from_archive), instance)
+        with get_sessionmaker()() as session:
+            report = transfer.backfill_origins(session, lists, instance)
+            if args.commit:
+                session.commit()
+            else:
+                session.rollback()
+    except transfer.TransferError as error:
+        sys.exit(str(error))
+    print(transfer.format_origins_report(report))
+    if not args.commit:
+        print("\nProbelauf: nichts gespeichert (speichern mit --commit).")
+
+
 def sync_instructor_profiles(args: argparse.Namespace) -> None:
     token = get_settings().slack_bot_token
     if not token:
@@ -272,6 +289,16 @@ def main() -> None:
     origin.add_argument("--from-archive", metavar="FOLDER", help="transfer from an archive folder (offline)")
     take.add_argument("--dry-run", action="store_true", help="show the summary, save nothing in the database")
     take.set_defaults(func=transfer_slack)
+
+    origins = commands.add_parser(
+        "backfill-origins",
+        help="Add the Herkunft of the baseline project Termine from a Slack archive (dry run by default)",
+    )
+    origins.add_argument(
+        "--from-archive", metavar="FOLDER", required=True, help="archive folder of transfer-slack"
+    )
+    origins.add_argument("--commit", action="store_true", help="save; without it nothing is saved")
+    origins.set_defaults(func=backfill_origins)
 
     people = commands.add_parser("sync-instructors", help="Fetch instructor names and pictures from Slack")
     people.add_argument(

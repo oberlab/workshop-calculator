@@ -532,3 +532,35 @@ def test_list_dates_in_iso_and_german_form(text, expected):
 def test_unreadable_list_dates_raise(text):
     with pytest.raises(ValueError):
         transfer._parse_date(text)
+
+
+def test_backfill_adds_the_herkunft_of_baseline_project_termine(db, with_project, cutoff):
+    """WM-134: the baseline has no Herkunft; the project List items up to the baseline end bring it,
+    matched by date and context. Only Termine without Herkunft, once, each with a Verlauf row."""
+    first, second = date(2020, 1, 7), date(2020, 1, 14)
+    archive = lists(
+        [],
+        [
+            project_item("J1", first, musterstadt=17, beispieldorf=(1, 0)),  # 18 Teilnehmende
+            project_item("J2", second, musterstadt=5),  # does not add up
+            project_item("J3", date(2020, 1, 8), musterstadt=2),  # no Termin that day
+            project_item("J4", cutoff + timedelta(days=1), musterstadt=2),  # after the baseline
+            project_item("J5", None),
+        ],
+    )
+    before = {t: db.scalar(sa.text(f"SELECT count(*) FROM {t}")) for t in ("appointments", "courses")}
+    report = transfer.backfill_origins(db, archive, with_project)
+    db.commit()
+    termin = db.scalars(sa.select(Appointment).where(Appointment.date == first)).one()
+    assert {o.municipality: o.participants for o in termin.origins} == {"Musterstadt": 17, "Beispieldorf": 1}
+    assert len(report.added) == 2 and len(report.mismatches) == 1 and "J2" in report.mismatches[0]
+    assert report.skipped == {"0 Termine „Projekt A“ an diesem Tag": ["Projekt-A-Liste J3 (08.01.2020)"]}
+    row = db.scalars(
+        sa.select(HistoryEntry).where(HistoryEntry.row_id == termin.id, HistoryEntry.field == "origins")
+    ).one()
+    assert (row.new_value, row.changed_by) == ("Beispieldorf 1; Musterstadt 17", transfer.BACKFILL_BY)
+    assert before == {t: db.scalar(sa.text(f"SELECT count(*) FROM {t}")) for t in before}
+    # A second run adds nothing.
+    again = transfer.backfill_origins(db, archive, with_project)
+    assert again.added == [] and len(again.skipped["hat schon eine Herkunft"]) == 2
+    assert "Herkunft nachgetragen: 2 Termine" in transfer.format_origins_report(report)

@@ -560,3 +560,96 @@ def format_report(report: TransferReport) -> str:
     if not report.total_created and report.skipped.get(SKIP_DONE):
         lines += ["", "Nichts Neues: alle Einträge nach dem Stichtag sind bereits übernommen."]
     return "\n".join(lines)
+
+
+# --- Herkunft of the baseline project Termine (WM-134) ---------------------------------------
+
+
+BACKFILL_BY = "metrics backfill-origins"
+
+
+@dataclass
+class OriginsReport:
+    added: list[str] = field(default_factory=list)
+    skipped: dict[str, list[str]] = field(default_factory=lambda: defaultdict(list))
+    mismatches: list[str] = field(default_factory=list)
+
+
+def backfill_origins(
+    session: Session, lists: dict[str, tuple[str, ListSnapshot]], instance: Instance
+) -> OriginsReport:
+    """Add the Herkunft of the project List's items up to the baseline end to their baseline
+    Termine (WM-134; Alex, 2026-12-01). The transfer skips those items, and the baseline has no
+    Herkunft. A Termin is matched by date and the List's context; it must be the only one that day
+    and have no Herkunft yet. Nothing else changes; each addition gets a Verlauf row. A sum that does
+    not match the Teilnehmende is added anyway and reported (the hint shows it too)."""
+    cutoff = baseline_end(session)
+    spec = list_specs(instance).get(PROJECT)
+    if cutoff is None or spec is None:
+        raise TransferError("Needs a loaded baseline and [slack.project_list] in the instance config.")
+    _, snapshot = lists[PROJECT]
+    columns, origin_columns, _ = _resolve(spec, snapshot)
+    report = OriginsReport()
+    touched = []
+    for raw in snapshot.items:
+        label = f"{spec.label} {raw['id']}"
+        try:
+            item = _read_item(spec, raw, columns, origin_columns, instance)
+        except ValueError as error:
+            report.skipped[SKIP_UNREADABLE].append(f"{label}: {error}")
+            continue
+        day, context = item.record.date, item.record.context
+        if day is None or day > cutoff:
+            continue  # empty rows; after the baseline the transfer took the Herkunft along
+        label = f"{label} ({day:%d.%m.%Y})"
+        if not item.origins:
+            report.skipped["ohne Herkunft in der Liste"].append(label)
+            continue
+        found = [
+            t
+            for t in session.scalars(select(Appointment).where(Appointment.date == day))
+            if t.context is not None and t.context.name == context
+        ]
+        if len(found) != 1:
+            report.skipped[f"{len(found)} Termine „{context}“ an diesem Tag"].append(label)
+            continue
+        t = found[0]
+        if t.origins:
+            report.skipped["hat schon eine Herkunft"].append(label)
+            continue
+        t.origins = [
+            AppointmentOrigin(municipality=m, participants=n) for m, n in sorted(item.origins.items())
+        ]
+        text = "; ".join(f"{m} {n}" for m, n in sorted(item.origins.items()))
+        reference_lists._log(
+            session,
+            Appointment.__tablename__,
+            t.id,
+            "origins",
+            None,
+            text,
+            BACKFILL_BY,
+            f"Herkunft aus der {spec.label} nachgetragen (Eintrag {raw['id']})",
+        )
+        touched.append(t.id)
+        report.added.append(f"{label}: {text}")
+        total = sum(item.origins.values())
+        if total != (t.participants_total or 0):
+            report.mismatches.append(f"{label}: Herkunft {total}, Teilnehmende {t.participants_total}")
+    session.flush()
+    from metrics import hints
+
+    hints.refresh(session, touched)
+    return report
+
+
+def format_origins_report(report: OriginsReport) -> str:
+    lines = [f"Herkunft nachgetragen: {len(report.added)} Termine"]
+    lines += [f"  {line}" for line in report.added]
+    for reason, items in report.skipped.items():
+        lines.append(f"Nicht nachgetragen, {reason}: {len(items)}")
+        lines += [f"  {line}" for line in items]
+    if report.mismatches:
+        lines.append(f"Herkunft passt nicht zur Summe der Teilnehmenden: {len(report.mismatches)}")
+        lines += [f"  {line}" for line in report.mismatches]
+    return "\n".join(lines)
