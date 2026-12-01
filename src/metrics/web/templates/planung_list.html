@@ -76,7 +76,7 @@
       <tr class="group-row"><th colspan="7" scope="colgroup">{{ label }} <span class="muted small">{{ rows|length }} Termin{{ "e" if rows|length != 1 }}</span></th></tr>
       {% for row in rows %}{% set t = row.t %}
       <tr>
-        <td class="nowrap mono">{{ t.date|day }}{% if t.alternatives %}<div class="muted small">+ {{ t.alternatives|length }} Alternative{{ "n" if t.alternatives|length > 1 }}</div>{% endif %}</td>
+        <td class="nowrap mono">{{ t.date|day }}{% if t.alternatives %}<div class="muted small" title="{% for a in t.alternatives %}{{ a|alt_day(t) }}{{ "; " if not loop.last }}{% endfor %}">+ {{ t.alternatives|length }} Alternative{{ "n" if t.alternatives|length > 1 }}{% for a in t.alternatives if a.own_times(t) %}{% if loop.first %}, eigene Zeit{% endif %}{% endfor %}</div>{% endif %}</td>
         <td class="nowrap mono">{{ when(t) }}</td>
         <td><a href="/planung/{{ t.course_id }}?termin={{ t.id }}">{{ titles[t.id] }}</a>{% if t.context %}<div class="muted small">{{ t.context.name }}{% if t.class_age_text %} · {{ t.class_age_text }}{% endif %}</div>{% endif %}</td>
         <td>{{ t.place.name if t.place else "–" }}</td>

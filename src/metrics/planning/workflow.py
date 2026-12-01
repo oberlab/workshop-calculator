@@ -11,8 +11,9 @@ and deleting recompute the Terminnummer of the course (`courses.renumber`: by da
 Termine have none).
 
 Rules (decisions of WM-90, `PLANUNG_REGELN.md`):
-- Geplant enforces nothing (a day without times is fine) and allows alternative dates;
-  "Bestätigen" asks which date it is.
+- Geplant enforces nothing (a day without times is fine) and allows alternative dates, each with
+  its own start and end or the Termin's (WM-139); "Bestätigen" asks which date it is and takes its
+  times along.
 - Bestätigt requires date, start, end, context, class/age and place, also on every later save.
 - Teilnehmende and Herkunft can be entered in every stage (Alex, 2026-11-13, replacing the WM-90
   rule "only from Durchgeführt"); they are required for the final confirmation only, and no hint
@@ -243,13 +244,20 @@ def kept_differences(t: Appointment) -> list[tuple[str, str, str]]:
     return [(LABELS[name], own[name], course[name]) for name in own if own[name] != course[name]]
 
 
+def alternative_label(a: AlternativeDate, t: Appointment) -> str:
+    """An alternative date as the Verlauf shows it: with its times when they differ from the Termin's."""
+    if not a.own_times(t):
+        return _show(a.date)
+    return f"{_show(a.date)} {_show(a.start_time) or '?'}–{_show(a.end_time) or '?'}"
+
+
 def appointment_snapshot(t: Appointment) -> dict[str, str]:
     return {
         "date": _show(t.date),
         "start_time": _show(t.start_time),
         "end_time": _show(t.end_time),
         "duration_hours": _show(t.duration_hours),
-        "alternatives": ", ".join(_show(a.date) for a in t.alternatives),
+        "alternatives": ", ".join(alternative_label(a, t) for a in t.alternatives),
         "lead": _entry(t.lead),
         "support": ", ".join(sorted(p.short_name for p in t.support)),
         "equipment": equipment.text(t.equipment),
@@ -409,6 +417,29 @@ def parse_origins(form: Form, errors: list) -> dict[str, int]:
     return origins
 
 
+def parse_alternatives(form: Form, main: dt.date | None, errors: list) -> list[AlternativeDate]:
+    """The alternative dates of the form (`alt_date` with `alt_start` and `alt_end` per row, WM-139):
+    empty times mean the Termin's own; otherwise both, the end after the start. A row without a date,
+    the main date and a date given twice (the first row counts) are dropped."""
+    dates, starts, ends = (form.get(name, []) for name in ("alt_date", "alt_start", "alt_end"))
+    found: dict[dt.date, AlternativeDate] = {}
+    for i, value in enumerate(dates):
+        day = parse_date(clean_name(value), "Alternativdatum", errors)
+        if day is None or day == main or day in found:
+            continue
+        label, before = f"Alternativdatum {_show(day)}", len(errors)
+        start = _time(clean_name(starts[i] if i < len(starts) else ""), f"{label}, Beginn", errors)
+        end = _time(clean_name(ends[i] if i < len(ends) else ""), f"{label}, Ende", errors)
+        if len(errors) > before:
+            pass  # an invalid time is its own error
+        elif bool(start) != bool(end):
+            errors.append(f"{label}: Beginn und Ende angeben oder beide leer lassen")
+        elif start and end and end <= start:
+            errors.append(f"{label}, Ende: muss nach dem Beginn liegen")
+        found[day] = AlternativeDate(date=day, start_time=start, end_time=end)
+    return [found[d] for d in sorted(found)]
+
+
 def _apply_appointment(session: Session, t: Appointment, form: Form, allowed: set, errors: list) -> None:
     if TIMES in allowed:
         t.date = parse_date(one(form, "date"), "Datum", errors)
@@ -416,11 +447,7 @@ def _apply_appointment(session: Session, t: Appointment, form: Form, allowed: se
         t.end_time = _time(one(form, "end_time"), "Ende", errors)
         t.duration_hours = _duration(t)
     if ALTERNATIVES in allowed:
-        dates = {
-            d for v in form.get("alt_date", []) if (d := parse_date(clean_name(v), "Alternativdatum", errors))
-        }
-        dates.discard(t.date)
-        t.alternatives = [AlternativeDate(date=d) for d in sorted(dates)]
+        t.alternatives = parse_alternatives(form, t.date, errors)
     if TEAM in allowed:
         lead = _pick(session, Person, one(form, "lead"), "Kursleitung", errors, t.lead)
         t.lead = lead
@@ -551,18 +578,33 @@ def _move(session: Session, t: Appointment, stage: str, by: str, reason: str | N
 
 
 def confirm(session: Session, t: Appointment, chosen: dt.date | None, by: str) -> None:
-    """Geplant -> Bestätigt; with alternative dates, `chosen` says which date it is."""
+    """Geplant -> Bestätigt; with alternative dates, `chosen` says which date it is. A chosen
+    alternative with its own times brings them along (WM-139)."""
     if t.stage != GEPLANT:
         raise FormError("Nur geplante Termine können bestätigt werden.")
     chosen = chosen or t.date
     if t.alternatives:
-        options = {t.date, *(a.date for a in t.alternatives)} - {None}
+        alternatives = {a.date: a for a in t.alternatives}
+        options = ({t.date} if t.date else set()) | set(alternatives)
         if chosen not in options:
             raise FormError("Bitte das Datum wählen, an dem der Termin stattfindet.")
-        dropped = ", ".join(_show(d) for d in sorted(options - {chosen}))
+        labels = {t.date: _show(t.date)} | {d: alternative_label(a, t) for d, a in alternatives.items()}
+        dropped = ", ".join(labels[d] for d in sorted(options - {chosen}))
         if chosen != t.date:
-            log(session, t, "date", _show(t.date), _show(chosen), by)
+            before = appointment_snapshot(t)
             t.date = chosen
+            t.start_time, t.end_time = alternatives[chosen].times(t)
+            t.duration_hours = _duration(t)
+            after = appointment_snapshot(t)
+            fields = ("date", "start_time", "end_time", "duration_hours")
+            _record(
+                session,
+                "appointments",
+                t.id,
+                {k: before[k] for k in fields},
+                {k: after[k] for k in fields},
+                by,
+            )
         log(session, t, "alternatives", dropped, None, by, "Alternativdaten verworfen")
         t.alternatives = []
     if gaps := hints.missing(t, hints.CONFIRM_FIELDS):

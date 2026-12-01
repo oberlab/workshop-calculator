@@ -780,6 +780,10 @@ a.card:hover { background: var(--accent-tint); }
 .section-note { font-family: var(--body); font-size: 0.75rem; font-weight: 400; color: var(--text-muted); margin-left: 6px; }
 .alternatives { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 8px; }
 .alt-row { display: inline-flex; gap: 6px; align-items: center; }
+/* An alternative date with its own times (WM-139) wraps on narrow screens. */
+.alternatives .alt-row { flex-wrap: wrap; max-width: 100%; }
+.alt-times { display: inline-flex; gap: 6px; align-items: center; }
+.alternatives > .field-label { flex-basis: 100%; }
 .class-age { margin: 0 0 4px; }
 .class-age .fields { grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 240px)); }
 .kinds { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0; }

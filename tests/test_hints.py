@@ -336,13 +336,16 @@ def test_rule_alternativdatum():
     c = termin(3, stage=BESTAETIGT, date=fortnight, lead=LEA, start=T(14), end=T(16))
     hits = [f for f in found(a, b, c) if f.rule == "alternativdatum"]
     assert [(h.level, h.other_id) for h in hits] == [("Info", 2), ("Info", 3)]
-    assert (
-        hits[0].text
-        == f"Alternativdatum {fortnight:%d.%m.%Y}: Kim eingeplant bei „Calliope-Einsteiger“ (Termin 2)"
-    )
+    title = "„Calliope-Einsteiger“ (Termin 2)"
+    assert hits[0].text == f"Alternativdatum {fortnight:%d.%m.%Y}: Kim gleichzeitig eingeplant bei {title}"
     assert hits[1].text.startswith(f"Alternativdatum {fortnight:%d.%m.%Y}: anderer Kurs")
     # Only the main date counts for the other Termine, and only while Geplant.
     assert "alternativdatum" not in rules_of(found(b, a, c))
+    # WM-139: the alternative's own times count instead of the Termin's.
+    a.alternatives = [AlternativeDate(date=fortnight, start_time=T(14), end_time=T(15))]
+    hits = [f.text for f in found(a, b, c) if f.rule == "alternativdatum"]
+    assert hits[0].endswith("Kim am selben Tag bei „Calliope-Einsteiger“ (Termin 2), ohne Überschneidung")
+    assert hits[1].startswith(f"Alternativdatum {fortnight:%d.%m.%Y}: zur selben Zeit wie")
 
 
 def test_conflicts_only_from_today_on():

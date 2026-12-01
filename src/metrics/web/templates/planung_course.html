@@ -106,10 +106,10 @@
         {% if "alternatives" in editable %}
         <div class="alternatives" data-alternatives>
           <span class="field-label">Alternativdaten</span>
-          {% for a in t.alternatives %}<span class="alt-row"><input type="date" name="alt_date" value="{{ a.date.isoformat() }}" aria-label="Alternativdatum"> <button type="button" class="link-button" data-remove>entfernen</button></span>{% endfor %}
+          {% for a in t.alternatives %}<span class="alt-row"><input type="date" name="alt_date" value="{{ a.date.isoformat() }}" aria-label="Alternativdatum"> <span class="alt-times"><input type="time" name="alt_start" value="{{ a.start_time.strftime('%H:%M') if a.start_time }}" aria-label="Beginn am Alternativdatum">–<input type="time" name="alt_end" value="{{ a.end_time.strftime('%H:%M') if a.end_time }}" aria-label="Ende am Alternativdatum"></span> <button type="button" class="link-button" data-remove>entfernen</button></span>{% endfor %}
           {{ ui.button("+ Alternativdatum", kind="secondary", size="sm", attrs={"data-add-alternative": ""}) }}
         </div>
-        <p class="help">Solange der Termin geplant ist, gehen mehrere mögliche Tage; „Bestätigen“ fragt, welcher es wird.</p>
+        <p class="help">Solange der Termin geplant ist, gehen mehrere mögliche Tage, jeder mit eigenem Beginn und Ende; leer gelassen gelten Beginn und Ende des Termins. „Bestätigen“ fragt, welcher es wird.</p>
         {% endif %}
         {% if new %}
         {% set repeat = repeat or {} %}
@@ -455,8 +455,9 @@
         {% if t.alternatives %}
         <fieldset class="choose-date">
           <legend class="help">An welchem Tag findet der Termin statt? Die anderen werden verworfen.</legend>
-          {% for d in [t.date] + t.alternatives|map(attribute="date")|list if d %}
-          <label class="check"><input type="radio" name="chosen" value="{{ d.isoformat() }}" form="course-form"{% if loop.first %} checked{% endif %}> {{ d|day }}</label>
+          {% if t.date %}<label class="check"><input type="radio" name="chosen" value="{{ t.date.isoformat() }}" form="course-form" checked> {{ t.date|day }}</label>{% endif %}
+          {% for a in t.alternatives %}
+          <label class="check"><input type="radio" name="chosen" value="{{ a.date.isoformat() }}" form="course-form"{% if loop.first and not t.date %} checked{% endif %}> {{ a|alt_day(t) }}</label>
           {% endfor %}
         </fieldset>
         {% endif %}

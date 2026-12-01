@@ -52,6 +52,18 @@ MONTHS = [
 templates.env.filters["day"] = lambda d: f"{WEEKDAYS[d.weekday()]} {d:%d.%m.%Y}" if d else "–"
 
 
+def _alt_day(a, t) -> str:
+    """An alternative date of Termin `t` as "Di 19.01.2027", with its times when they differ (WM-139)."""
+    shown = templates.env.filters["day"](a.date)
+    if not a.own_times(t):
+        return shown
+    start, end = (f"{x:%H:%M}" if x else "?" for x in (a.start_time, a.end_time))
+    return f"{shown}, {start}–{end}"
+
+
+templates.env.filters["alt_day"] = _alt_day
+
+
 def today() -> date:
     return datetime.now(TIMEZONE).date()
 

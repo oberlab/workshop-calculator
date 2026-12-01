@@ -546,7 +546,8 @@ class AppointmentEquipment(Base):
 
 
 class AlternativeDate(Base):
-    """A further possible date of a Geplant Termin; "Bestätigen" asks which date it is."""
+    """A further possible date of a Geplant Termin; "Bestätigen" asks which date it is. Its own
+    start and end (WM-139) are both set or both empty; empty means the Termin's own times."""
 
     __tablename__ = "appointment_alternatives"
 
@@ -554,6 +555,21 @@ class AlternativeDate(Base):
         ForeignKey("appointments.id", ondelete="CASCADE"), primary_key=True
     )
     date: Mapped[dt.date] = mapped_column(Date, primary_key=True)
+    start_time: Mapped[dt.time | None] = mapped_column(Time)
+    end_time: Mapped[dt.time | None] = mapped_column(Time)
+
+    def times(self, t: "Appointment") -> tuple[dt.time | None, dt.time | None]:
+        """Start and end at this date: its own, or else the Termin's."""
+        if self.start_time or self.end_time:
+            return self.start_time, self.end_time
+        return t.start_time, t.end_time
+
+    def own_times(self, t: "Appointment") -> bool:
+        """True if it has times of its own that differ from the Termin's (the pages show them)."""
+        return bool(self.start_time or self.end_time) and (self.start_time, self.end_time) != (
+            t.start_time,
+            t.end_time,
+        )
 
 
 # Calendar states of a Termin's event (`Appointment.calendar_state`).
