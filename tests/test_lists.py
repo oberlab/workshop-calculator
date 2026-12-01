@@ -169,6 +169,20 @@ def test_merge_people_moves_lead_and_support(seeded):
     assert second.lead_id == lea.id and [p.id for p in second.support] == [kim.id]
 
 
+def test_a_former_team_member_is_offered_as_merge_target(seeded, monkeypatch):
+    """Two names of one former member (legacy "Andrea" and "Andrea Huber", both inactive): the
+    merge picker offers the other one, while the team pickers keep offering active people only."""
+    short = lists.propose(seeded, lists.PEOPLE, {"name": "Andrea"}, "Lea").entry
+    full = lists.propose(seeded, lists.PEOPLE, {"name": "Andrea Huber"}, "Lea").entry
+    for person in (short, full):
+        person.status, person.active = CONFIRMED, False
+    seeded.commit()
+    assert full not in lists.choices(seeded, lists.PEOPLE)
+    detail = _admin(monkeypatch).get(f"/stammdaten/personen?id={short.id}").text
+    form = detail.split(f'action="/stammdaten/personen/{short.id}/zusammenfuehren"')[1].split("</form>")[0]
+    assert f'value="{full.id}"' in form
+
+
 def test_course_target_group_matches_the_imported_rule(db, instance, baseline):
     store.load_baseline(db, baseline, instance, "demo", "0" * 64)
     found = db.scalars(sa.select(Course)).all()

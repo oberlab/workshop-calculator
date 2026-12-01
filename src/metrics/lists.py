@@ -169,12 +169,15 @@ def search(session: Session, kind: Kind, query: str | None = None, status: str |
     return sorted(session.scalars(stmt), key=_sort_key)
 
 
-def choices(session: Session, kind: Kind, selected_id: int | None = None) -> list:
-    """What a picker offers: the active entries (people: only active team members), plus the
-    selected entry whatever its status, so a form never drops a value silently."""
+def choices(
+    session: Session, kind: Kind, selected_id: int | None = None, *, former_people: bool = False
+) -> list:
+    """What a picker offers: the active entries (people: only active team members, or also former
+    ones with `former_people`, e.g. as a merge target), plus the selected entry whatever its
+    status, so a form never drops a value silently."""
     model = kind.model
     stmt = select(model).where(model.status.in_(ACTIVE_STATUSES))
-    if kind is PEOPLE:
+    if kind is PEOPLE and not former_people:
         stmt = stmt.where(Person.active.is_(True))
     entries = {e.id: e for e in session.scalars(stmt)}
     if selected_id is not None and selected_id not in entries:

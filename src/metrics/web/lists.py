@@ -175,7 +175,8 @@ def _list_page(
             merge_picker = picker_context(
                 kind,
                 "ziel",
-                [e for e in lists.choices(session, kind) if e.id != entry.id],
+                # A former team member can be the right target too (two names of one person).
+                [e for e in lists.choices(session, kind, former_people=True) if e.id != entry.id],
                 None,
                 types,
                 label="Zusammenführen in",
