@@ -2,6 +2,7 @@
 `metrics.caldav_fake` (a real HTTP server on localhost; no real calendar, nobody is mailed)."""
 
 import datetime as dt
+import os
 import urllib.request
 from dataclasses import replace
 from urllib.parse import unquote
@@ -749,6 +750,145 @@ def test_public_calendar_must_be_another_calendar(monkeypatch):
     get_settings.cache_clear()
     try:
         with pytest.raises(ValueError, match="another calendar"):
+            get_settings()
+    finally:
+        get_settings.cache_clear()
+
+
+# --- The internal Oberlab calendar (WM-163) -----------------------------------------------------
+
+
+@pytest.fixture
+def makerspace(fake, monkeypatch):
+    """A further fake calendar as the internal Oberlab (makerspace) one (same login, its own address)."""
+    server, calendar, url = caldav_fake.serve()
+    monkeypatch.setenv("CALDAV_INTERNAL_URL", url)
+    get_settings.cache_clear()
+    yield calendar
+    server.shutdown()
+    get_settings.cache_clear()
+
+
+def _in_the_oberlab(world, **extra):
+    return world.basics(support=[str(world.lea.id)], place_id=world.makerspace.id, **extra)
+
+
+def test_makerspace_calendar_follows_termine_at_a_marked_place(world, fake, makerspace):
+    db = world.db
+    calendar = caldav.get_calendar()
+    world.makerspace.makerspace_calendar = True
+    t = workflow.create(db, _in_the_oberlab(world), "Kim")
+    caldav.push(db, calendar, t, "", "Kim")  # the Geplant blocker: never in the mirror
+    assert t.calendar_uid and makerspace.objects == {}
+    workflow.confirm(db, t, None, "Kim")
+    note = caldav.enter(db, calendar, t, "https://kurse.example", "Kim")
+    assert note.endswith("Im internen Oberlab-Kalender eingetragen.")
+    from metrics.web import planning as planning_web
+
+    shown_on_page = planning_web.calendar_context(None, t)
+    assert shown_on_page["makerspace"] and not shown_on_page["public"]
+    uid = f"{t.calendar_uid}-makerspace"
+    shown = makerspace.event(uid)
+    assert (shown.summary, shown.status, shown.location.split(",")[0]) == ("Löten", "CONFIRMED", "Makerspace")
+    assert shown.description == "Projekt A\nKursleitung: Kim · Unterstützung: Lea"  # short names, internal
+    text = makerspace.objects[f"{uid}.ics"][0]
+    for private in ("example.org", "ORGANIZER", "ATTENDEE", "Termin-ID", "kurse.example"):
+        assert private not in text, private
+    assert makerspace.outbox == []
+
+    # A change follows, once.
+    workflow.save(db, t, _in_the_oberlab(world, start_time="10:00", end_time="12:00"), "Kim")
+    assert caldav.push(db, calendar, t, "", "Kim") == (
+        "Kalender aktualisiert: Termin. Interner Oberlab-Kalender aktualisiert."
+    )
+    assert (makerspace.event(uid).start.hour, makerspace.event(uid).sequence) == (10, 1)
+    assert caldav.push(db, calendar, t, "", "Kim") is None
+
+    # Back to Geplant: cancelled (never deleted), and the new blocker stays out.
+    workflow.back_to_planned(db, t, "Kim")
+    assert caldav.push(db, calendar, t, "", "Kim").endswith("Im internen Oberlab-Kalender abgesagt.")
+    assert makerspace.event(uid).status == "CANCELLED" and makerspace.deletes == 0
+    assert makerspace.event(f"{t.calendar_uid}-makerspace") is None
+    reasons = db.scalars(sa.select(HistoryEntry.reason).where(HistoryEntry.new_value == uid)).all()
+    assert {
+        "in den internen Oberlab-Kalender eingetragen",
+        "interner Oberlab-Kalender aktualisiert",
+        "im internen Oberlab-Kalender abgesagt",
+    } <= set(reasons)
+
+
+def test_makerspace_calendar_only_for_marked_places(world, fake, makerspace):
+    db = world.db
+    calendar = caldav.get_calendar()
+    world.makerspace.makerspace_calendar = True
+    t = _confirmed(world)  # at the school, not marked
+    caldav.enter(db, calendar, t, "", "Kim")
+    assert makerspace.objects == {} and caldav.check(db, calendar, TODAY).makerspace == []
+
+    # Moved into the Oberlab: entered; moved to an unmarked place again: cancelled.
+    workflow.save(db, t, _in_the_oberlab(world), "Kim")
+    assert caldav.push(db, calendar, t, "", "Kim").endswith("Im internen Oberlab-Kalender eingetragen.")
+    uid = f"{t.calendar_uid}-makerspace"
+    workflow.save(db, t, world.basics(support=[str(world.lea.id)]), "Kim")
+    assert caldav.push(db, calendar, t, "", "Kim").endswith("Im internen Oberlab-Kalender abgesagt.")
+    assert makerspace.event(uid).status == "CANCELLED"
+
+    # The place no longer marked: the check cancels the entry of a Termin still there.
+    workflow.save(db, t, _in_the_oberlab(world), "Kim")
+    caldav.push(db, calendar, t, "", "Kim")
+    assert makerspace.event(uid).status == "CONFIRMED"
+    world.makerspace.makerspace_calendar = False
+    result = caldav.check(db, calendar, TODAY)
+    assert result.makerspace == [f"Termin {t.id}: Im internen Oberlab-Kalender abgesagt."]
+    assert "makerspace calendar 1" in result.summary()
+    assert makerspace.event(uid).status == "CANCELLED" and makerspace.deletes == 0
+
+
+def test_public_and_makerspace_calendars_are_independent(world, fake, public, makerspace):
+    db = world.db
+    calendar = caldav.get_calendar()
+    world.context.public_calendar = True  # context marked, place (the school) not
+    t = _confirmed(world)
+    assert caldav.enter(db, calendar, t, "", "Kim").endswith("Im öffentlichen Kalender eingetragen.")
+    assert public.event(f"{t.calendar_uid}-oeffentlich") is not None and makerspace.objects == {}
+
+    world.context.public_calendar = False  # and the other way round: place marked, context not
+    world.makerspace.makerspace_calendar = True
+    other = workflow.create(db, _in_the_oberlab(world), "Kim")
+    workflow.confirm(db, other, None, "Kim")
+    note = caldav.enter(db, calendar, other, "", "Kim")
+    assert note.endswith("Im internen Oberlab-Kalender eingetragen.") and "öffentlich" not in note
+    assert makerspace.event(f"{other.calendar_uid}-makerspace") is not None
+    assert public.event(f"{other.calendar_uid}-oeffentlich") is None
+
+    # One down never stops the other or the internal one; the check catches up.
+    with pytest.MonkeyPatch.context() as down:
+        down.setenv("CALDAV_INTERNAL_URL", "http://127.0.0.1:9/cal/")  # nothing listens there
+        get_settings.cache_clear()
+        workflow.save(db, other, _in_the_oberlab(world, start_time="10:00"), "Kim")
+        note = caldav.push(db, calendar, other, "", "Kim")
+        assert note.startswith("Kalender aktualisiert: Termin.")
+        assert "Der interne Oberlab-Kalender ist nicht erreichbar" in note
+        failed = caldav.check(db, calendar, TODAY).failed
+        assert any(f.startswith("interner Oberlab-Kalender: ") for f in failed)
+    get_settings.cache_clear()
+    caught_up = caldav.check(db, calendar, TODAY)
+    assert caught_up.makerspace == [f"Termin {other.id}: Interner Oberlab-Kalender aktualisiert."]
+    assert caught_up.public == []  # the public calendar was never touched by it
+    assert public.event(f"{t.calendar_uid}-oeffentlich").status == "CANCELLED"  # context unmarked above
+
+
+@pytest.mark.parametrize("other", ["CALDAV_URL", "CALDAV_PUBLIC_URL"])
+def test_makerspace_calendar_must_be_another_calendar(monkeypatch, other):
+    monkeypatch.setenv("CALDAV_URL", "https://cloud.example/cal/kurse/")
+    monkeypatch.setenv("CALDAV_PUBLIC_URL", "https://cloud.example/cal/oeffentlich/")
+    monkeypatch.setenv("CALDAV_INTERNAL_URL", "https://cloud.example/cal/oberlab/")
+    get_settings.cache_clear()
+    try:
+        assert get_settings().caldav_internal_url == "https://cloud.example/cal/oberlab/"
+        get_settings.cache_clear()
+        monkeypatch.setenv("CALDAV_INTERNAL_URL", os.environ[other].rstrip("/"))
+        with pytest.raises(ValueError, match=f"another calendar than {other}$"):
             get_settings()
     finally:
         get_settings.cache_clear()

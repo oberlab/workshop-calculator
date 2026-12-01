@@ -105,7 +105,10 @@ class SchoolType(Base):
 
 
 class Place(Base):
-    """Ort: where a course takes place. `is_school` is None for a place nobody has described yet."""
+    """Ort: where a course takes place. `is_school` is None for a place nobody has described yet.
+
+    `makerspace_calendar`: its Termine also go into the internal Oberlab calendar (WM-163).
+    """
 
     __tablename__ = "places"
     __table_args__ = _list_checks("places")
@@ -120,6 +123,7 @@ class Place(Base):
     lon: Mapped[float | None] = mapped_column(Float)
     # Extra hours per person on a Termin here (travel), for the workload estimate (WM-131).
     travel_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
+    makerspace_calendar: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     status: Mapped[str] = _status_column()
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("places.id"))
     created_at: Mapped[dt.datetime] = _created_at()
