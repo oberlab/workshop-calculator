@@ -4,7 +4,7 @@
 {% block title %}Kurse{% endblock %}
 {% block heading %}Kurse{% endblock %}
 {% block actions %}{{ ui.button("+ Neuer Kurs", href="/planung/neu") }}{% endblock %}
-{% block subheading %}<p class="subheading">Termine nach Woche. Die Phase steht am Termin; ein Klick öffnet den Kurs.</p>{% endblock %}
+{% block subheading %}<p class="subheading">Termine nach Monat. Die Phase steht am Termin; ein Klick öffnet den Kurs.</p>{% endblock %}
 
 {% macro team(t) -%}
 {% if t.lead or t.support %}<span class="team-names">{% if t.lead %}{{ ui.avatar(t.lead, "sm", image=t.lead.photo) }} {{ t.lead.short_name }}{% endif %}{% for p in t.support %}{{ ", " if loop.first and t.lead else (", " if not loop.first) }}{{ p.short_name }}{% endfor %}</span>{% else %}<span class="muted">kein Team</span>{% endif %}
@@ -69,31 +69,37 @@
   <div class="tab-panel">
     {% if groups %}
     {% if total > shown %}<p class="help">{{ shown }} von {{ total }} Terminen angezeigt. Zeitraum eingrenzen, um den Rest zu sehen.</p>{% endif %}
-    {% for label, rows in groups %}
-    <section class="week" aria-labelledby="week-{{ loop.index }}">
-      <h2 class="week-title" id="week-{{ loop.index }}">{{ label }} <span class="muted small">{{ rows|length }} Termin{{ "e" if rows|length != 1 }}</span></h2>
-      <div class="course-table">
-        {% call ui.table(["Datum", "Zeit", "Kurs", "Ort", "Team", "Phase", "Hinweis"], caption="Termine " ~ label, class="course-rows") %}
-        {% for row in rows %}{% set t = row.t %}
-        <tr>
-          <td class="nowrap mono">{{ t.date|day }}{% if t.alternatives %}<div class="muted small">+ {{ t.alternatives|length }} Alternative{{ "n" if t.alternatives|length > 1 }}</div>{% endif %}</td>
-          <td class="nowrap mono">{{ when(t) }}</td>
-          <td><a href="/planung/{{ t.course_id }}?termin={{ t.id }}">{{ titles[t.id] }}</a>{% if t.context %}<div class="muted small">{{ t.context.name }}{% if t.class_age_text %} · {{ t.class_age_text }}{% endif %}</div>{% endif %}</td>
-          <td>{{ t.place.name if t.place else "–" }}</td>
-          <td>{{ team(t) }}</td>
-          <td>{{ ui.stage_pill(t.stage|stage_key, t.stage) }}{% if t.billed %} <span class="muted small">abgerechnet</span>{% endif %}</td>
-          <td>{{ hint(row) }}</td>
-        </tr>
-        {% endfor %}
-        {% endcall %}
-      </div>
-      <div class="course-cards cards">
-        {% for row in rows %}{% set t = row.t %}
-        {% call ui.card(t.date, titles[t.id], [when(t), t.place.name if t.place else none, t.context.name if t.context else none], stage=t.stage|stage_key, href="/planung/" ~ t.course_id ~ "?termin=" ~ t.id) %}{{ ui.stage_pill(t.stage|stage_key, t.stage) }}{{ team(t) }}{{ hint(row) }}{% endcall %}
-        {% endfor %}
-      </div>
-    </section>
-    {% endfor %}
+    {# One table for all months, so every group shares the same columns; the month is a heading row. #}
+    <div class="course-table">
+      {% call ui.table(["Datum", "Zeit", "Kurs", "Ort", "Team", "Phase", "Hinweis"], caption="Termine nach Monat", class="course-rows") %}
+      {% for label, rows in groups %}
+      <tr class="group-row"><th colspan="7" scope="colgroup">{{ label }} <span class="muted small">{{ rows|length }} Termin{{ "e" if rows|length != 1 }}</span></th></tr>
+      {% for row in rows %}{% set t = row.t %}
+      <tr>
+        <td class="nowrap mono">{{ t.date|day }}{% if t.alternatives %}<div class="muted small">+ {{ t.alternatives|length }} Alternative{{ "n" if t.alternatives|length > 1 }}</div>{% endif %}</td>
+        <td class="nowrap mono">{{ when(t) }}</td>
+        <td><a href="/planung/{{ t.course_id }}?termin={{ t.id }}">{{ titles[t.id] }}</a>{% if t.context %}<div class="muted small">{{ t.context.name }}{% if t.class_age_text %} · {{ t.class_age_text }}{% endif %}</div>{% endif %}</td>
+        <td>{{ t.place.name if t.place else "–" }}</td>
+        <td>{{ team(t) }}</td>
+        <td>{{ ui.stage_pill(t.stage|stage_key, t.stage) }}{% if t.billed %} <span class="muted small">abgerechnet</span>{% endif %}</td>
+        <td>{{ hint(row) }}</td>
+      </tr>
+      {% endfor %}
+      {% endfor %}
+      {% endcall %}
+    </div>
+    <div class="course-cards">
+      {% for label, rows in groups %}
+      <section class="month" aria-labelledby="month-{{ loop.index }}">
+        <h2 class="month-title" id="month-{{ loop.index }}">{{ label }} <span class="muted small">{{ rows|length }} Termin{{ "e" if rows|length != 1 }}</span></h2>
+        <div class="cards">
+          {% for row in rows %}{% set t = row.t %}
+          {% call ui.card(t.date, titles[t.id], [when(t), t.place.name if t.place else none, t.context.name if t.context else none], stage=t.stage|stage_key, href="/planung/" ~ t.course_id ~ "?termin=" ~ t.id) %}{{ ui.stage_pill(t.stage|stage_key, t.stage) }}{{ team(t) }}{{ hint(row) }}{% endcall %}
+          {% endfor %}
+        </div>
+      </section>
+      {% endfor %}
+    </div>
     {% else %}
     {% call ui.empty_state("Keine Termine in „" ~ tab_label ~ "“ für diese Auswahl.", "Andere Phase wählen oder die Filter zurücksetzen.") %}{{ ui.button("+ Neuer Kurs", href="/planung/neu", kind="secondary") }}{% endcall %}
     {% endif %}

@@ -44,6 +44,10 @@ STAGE_KEYS = {
 # The `stage_pill` macro's key for a stage, e.g. "Bestätigt" -> "bestaetigt".
 templates.env.filters["stage_key"] = lambda stage: STAGE_KEYS.get(stage, "geplant")
 WEEKDAYS = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+MONTHS = [
+    "Januar", "Februar", "März", "April", "Mai", "Juni",
+    "Juli", "August", "September", "Oktober", "November", "Dezember",
+]  # fmt: skip
 # A date as "Di 17.11.2026".
 templates.env.filters["day"] = lambda d: f"{WEEKDAYS[d.weekday()]} {d:%d.%m.%Y}" if d else "–"
 

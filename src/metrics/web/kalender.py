@@ -29,8 +29,7 @@ from metrics.db import Appointment, Context, get_sessionmaker
 from metrics.planning import lanes, workflow, workload
 from metrics.planning.mine import monday_of
 from metrics.web import planning
-from metrics.web.common import page, templates, today
-from metrics.web.mine import MONTHS
+from metrics.web.common import MONTHS, page, templates, today
 
 router = APIRouter()
 

@@ -18,7 +18,7 @@ from metrics.db import (
     HistoryEntry,
 )
 from metrics.planning import workflow
-from metrics.web.common import today
+from metrics.web.common import MONTHS, today
 from tests.test_lists import _admin, _team
 from tests.test_workflow import World, form
 
@@ -175,22 +175,27 @@ def test_team_members_accept_a_warning_on_the_course_page(world, monkeypatch):
     assert "Akzeptiert von Team" in client.get(f"/planung/{first}").text
 
 
-def test_course_list_groups_by_week_and_filters(world, monkeypatch):
+def test_course_list_groups_by_month_in_one_table_and_filters(world, monkeypatch):
     client = _team(monkeypatch)
     db = world.db
     a = _create(client, world)
+    later = DAY + dt.timedelta(days=40)  # always another month
     b = _create(
         client,
         world,
-        date=(DAY + dt.timedelta(days=7)).isoformat(),
+        date=later.isoformat(),
         lead=world.lea.id,
         place_id=world.makerspace.id,
         class_kind="alter",
         child_age=10,
     )
     html = client.get("/planung").text
-    assert html.count('class="week"') == 2 and f"KW {DAY.isocalendar().week}" in html
-    assert 'class="course-cards cards"' in html and 'class="card stage-geplant"' in html  # phones
+    # WM-137: no KW (Kalender and Team show weeks); both months sit in one table, so the columns line up.
+    assert "KW " not in html
+    months = [f"{MONTHS[d.month - 1]} {d.year}" for d in (DAY, later)]
+    assert html.count('class="group-row"') == 2 and all(m in html for m in months)
+    assert html.count("<table") == 1 and html.count("<thead>") == 1
+    assert html.count('class="month"') == 2 and 'class="card stage-geplant"' in html  # phones
     assert f"/planung/{a}?termin=" in html and f"/planung/{b}?termin=" in html
     only_lea = client.get(f"/planung?person={world.lea.id}").text
     assert f"/planung/{b}?termin=" in only_lea and f"/planung/{a}?termin=" not in only_lea
