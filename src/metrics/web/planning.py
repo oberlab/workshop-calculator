@@ -27,10 +27,11 @@
 All are Team routes (`access.py`); what a stage allows is checked in `metrics.planning.workflow`.
 """
 
+import base64
 import datetime as dt
 from collections import defaultdict
 from dataclasses import dataclass, field
-from urllib.parse import parse_qs, quote, urlencode
+from urllib.parse import parse_qs, parse_qsl, quote, urlencode
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -65,6 +66,7 @@ from metrics.instance import get_instance
 from metrics.planning import caldav, corrections, series, workflow, workload
 from metrics.planning.lanes import LEAD, SUPPORT
 from metrics.planning.workflow import FormError
+from metrics.web import security
 from metrics.web.common import MONTHS, TIMEZONE, current_login, page, public_base, today
 from metrics.web.lists import picker_context
 
@@ -224,9 +226,31 @@ def _choices(session: Session):
     }
 
 
+# The list remembers its tab and filters (WM-164, Alex 2026-12-01): coming back to "/planung" without
+# any shows the last ones; "Zurücksetzen" stores the empty filter. Only the filter values, in a cookie
+# for this path (base64 of the query, so no cookie quoting).
+FILTER_COOKIE = "kurse_filter"
+FILTER_COOKIE_AGE = 30 * 24 * 3600
+
+
+def _remembered(request: Request) -> dict[str, str] | None:
+    """The stored tab and filters, when the request brings none (a `hinweis` alone does not count)."""
+    if any(k in request.query_params for k in ("phase", *FILTER_KEYS)):
+        return None
+    try:
+        saved = base64.urlsafe_b64decode(request.cookies.get(FILTER_COOKIE, "").encode()).decode()
+    except ValueError:
+        return None
+    values = {k: v for k, v in parse_qsl(saved) if k in ("phase", *FILTER_KEYS)}
+    if values.get("phase") not in (None, *dict(TABS)):
+        values.pop("phase")
+    return values | ({"hinweis": h} if (h := request.query_params.get("hinweis")) else {})
+
+
 @router.get("/planung", response_class=HTMLResponse)
 def course_list(request: Request):
-    params = request.query_params
+    remembered = _remembered(request)
+    params = remembered if remembered is not None else request.query_params
     tab = params.get("phase") or OPEN
     if tab not in dict(TABS):
         raise HTTPException(400, "Unbekannte Phase")
@@ -252,7 +276,7 @@ def course_list(request: Request):
             (key, label, f"/planung?phase={quote(key)}" + (f"&{query}" if query else ""), counts.get(key, 0))
             for key, label in TABS
         ]
-        return page(
+        response = page(
             request,
             "planung_list.html",
             {
@@ -271,6 +295,17 @@ def course_list(request: Request):
                 **_choices(session),
             },
         )
+    if remembered is None:  # this request names its tab or filters: remember them
+        stored = urlencode([(k, params[k]) for k in ("phase", *FILTER_KEYS) if params.get(k)])
+        security.set_cookie(
+            request,
+            response,
+            FILTER_COOKIE,
+            base64.urlsafe_b64encode(stored.encode()).decode(),
+            FILTER_COOKIE_AGE,
+            path="/planung",
+        )
+    return response
 
 
 # --- Course page ---------------------------------------------------------------------------------

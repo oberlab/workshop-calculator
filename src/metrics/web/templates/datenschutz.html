@@ -47,11 +47,12 @@
 {% endcall %}
 
 {% call ui.panel("Cookies", id="cookies") %}
-<p>Die App setzt nur Cookies, die sie für die Anmeldung und den Schutz von Formularen braucht. Alle sind für Skripte im Browser unlesbar (HttpOnly), werden nur an diese Seite geschickt (SameSite=Lax) und über HTTPS nur verschlüsselt übertragen. Es gibt keine Tracking- oder Werbe-Cookies, und die App legt keine Daten im Speicher des Browsers ab (Local Storage).</p>
+<p>Die App setzt nur Cookies, die sie für die Anmeldung und den Schutz von Formularen braucht, und eines, mit dem sich die Kursliste die gewählten Filter merkt. Alle sind für Skripte im Browser unlesbar (HttpOnly), werden nur an diese Seite geschickt (SameSite=Lax) und über HTTPS nur verschlüsselt übertragen. Es gibt keine Tracking- oder Werbe-Cookies, und die App legt keine Daten im Speicher des Browsers ab (Local Storage).</p>
 {% call ui.table(["Cookie", "Zweck", "Dauer"], caption="Cookies") %}
 <tr><td><code>{{ f.session_cookie }}</code></td><td>Hält die Anmeldung: eine zufällige Kennung, nur nach dem Anmelden.</td><td data-fact="session-cookie">{{ f.session_lifetime }}, beim Abmelden gelöscht</td></tr>
 <tr><td><code>{{ f.csrf_cookie }}</code></td><td>Schützt Formulare vor gefälschten Anfragen anderer Seiten: ein zufälliger Wert, auf jeder Seite.</td><td>bis der Browser geschlossen wird</td></tr>
 <tr><td><code>{{ f.state_cookie }}</code></td><td>Verbindet den Weg zum Anmeldedienst und zurück, nur während der Anmeldung.</td><td data-fact="state-cookie">{{ f.state_lifetime }}</td></tr>
+<tr><td><code>{{ f.filter_cookie }}</code></td><td>Merkt sich Phase und Filter der Kursliste im Team-Teil, damit sie beim Zurückkehren wieder gelten: nur die gewählten Filterwerte.</td><td data-fact="filter-cookie">{{ f.filter_lifetime }} nach dem letzten Aufruf der Kursliste</td></tr>
 {% endcall %}
 {% endcall %}
 

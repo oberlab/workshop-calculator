@@ -8,7 +8,7 @@ import re
 import pytest
 
 from metrics import auth, backup, instance, kimai, logins, oidc
-from metrics.web import access, common, login, public, security
+from metrics.web import access, common, login, planning, public, security
 from metrics.web import privacy as page
 from tests.conftest import EXAMPLE_INSTANCE
 from tests.test_web import _client
@@ -262,7 +262,7 @@ def test_bad_config_is_refused(text, error, tmp_path):
 
 def test_pages_state_the_current_constants(monkeypatch):
     text = _text(_client(monkeypatch).get("/datenschutz").text)
-    for name in (auth.COOKIE_NAME, security.CSRF_COOKIE, oidc.STATE_COOKIE):
+    for name in (auth.COOKIE_NAME, security.CSRF_COOKIE, oidc.STATE_COOKIE, planning.FILTER_COOKIE):
         assert name in text
     text = _text(_team_page(monkeypatch))
     assert "spätestens nach 12 Stunden und nach 2 Stunden ohne Aktivität" in text

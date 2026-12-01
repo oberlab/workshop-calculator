@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse
 
 from metrics import auth, backup, kimai, logins, oidc, scheduler
 from metrics.instance import get_instance
-from metrics.web import login, public, security
+from metrics.web import login, planning, public, security
 from metrics.web.common import page
 
 router = APIRouter()
@@ -60,6 +60,8 @@ def facts() -> dict[str, str | int]:
         "session_cookie": auth.COOKIE_NAME,
         "csrf_cookie": security.CSRF_COOKIE,
         "state_cookie": oidc.STATE_COOKIE,
+        "filter_cookie": planning.FILTER_COOKIE,
+        "filter_lifetime": duration(dt.timedelta(seconds=planning.FILTER_COOKIE_AGE)),
         "session_lifetime": duration(logins.LIFETIME),
         "session_idle": duration(logins.IDLE),
         "session_retention": duration(logins.RETENTION),

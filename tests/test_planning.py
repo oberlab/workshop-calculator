@@ -19,6 +19,7 @@ from metrics.db import (
     HistoryEntry,
 )
 from metrics.planning import workflow
+from metrics.web import planning
 from metrics.web.common import MONTHS, today
 from tests.test_lists import _admin, _team
 from tests.test_mine import _as
@@ -283,3 +284,26 @@ def test_a_new_course_records_who_created_it_unseen_and_unchangeable(world, monk
     assert db.get(Course, course_id).created_by_id == world.lea.id
     fields = db.scalars(sa.select(HistoryEntry.field).where(HistoryEntry.table_name == "courses")).all()
     assert "note" in fields and "created_by_id" not in fields
+
+
+def test_course_list_remembers_its_tab_and_filters(world, monkeypatch):
+    """WM-164 (Alex, 2026-12-01): back on "Kurse" without filters, the last tab and filters apply
+    again; "Zurücksetzen" clears them; a message alone keeps them."""
+    client = _team(monkeypatch)
+    a = _create(client, world)
+    b = _create(client, world, place_id=world.makerspace.id, lead=world.lea.id)
+    filtered = client.get(f"/planung?phase=alle&ort={world.makerspace.id}")
+    assert planning.FILTER_COOKIE in filtered.headers["set-cookie"]
+    assert "Path=/planung" in filtered.headers["set-cookie"] and "HttpOnly" in filtered.headers["set-cookie"]
+    back = client.get("/planung").text
+    assert f"/planung/{b}?termin=" in back and f"/planung/{a}?termin=" not in back
+    assert f'value="{world.makerspace.id}" selected' in back or "Filter (1 aktiv)" in back
+    assert "Gespeichert." in client.get("/planung?hinweis=Gespeichert.").text
+    assert f"/planung/{a}?termin=" not in client.get("/planung?hinweis=Gespeichert.").text
+    # "Zurücksetzen" keeps only the tab.
+    client.get("/planung?phase=alle")
+    again = client.get("/planung").text
+    assert f"/planung/{a}?termin=" in again and f"/planung/{b}?termin=" in again
+    # A broken cookie is ignored.
+    client.cookies.set(planning.FILTER_COOKIE, "%%%", path="/planung")
+    assert client.get("/planung").status_code == 200

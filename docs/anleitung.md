@@ -22,6 +22,8 @@ Die Zahl neben „Mein Bereich“ in der Seitenleiste ist die Zahl deiner offene
 
 ## Einen Kurs planen
 
+Die Seite **Kurse** zeigt alle Termine nach Monat. Phase (Reiter) und Filter merkt sie sich: wer einen Kurs öffnet und über „Kurse“ zurückkommt, sieht dieselbe Auswahl. **Zurücksetzen** im Filter hebt sie auf.
+
 **+ Neuer Kurs** (Seitenleiste oder oben rechts). Ein Kurs hat gemeinsame **Eckdaten** (Format, Kontext, Ort), **Klasse/Alter** und eine Notiz, und einen oder mehrere **Termine** mit Datum, Beginn, Ende, Team, Material und Teilnehmenden.
 
 Die Eckdaten und Klasse/Alter lassen sich bei jedem offenen Termin ändern, auch wenn andere Termine des Kurses schon abgeschlossen sind. Die Änderung gilt dann für die offenen Termine; abgeschlossene (und abgesagte) behalten ihre Angaben, die Kennzahlen bleiben also gleich. In der Terminliste stehen solche Termine mit „eigene Angaben“.
