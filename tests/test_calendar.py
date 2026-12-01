@@ -403,9 +403,10 @@ def test_linked_events_of_geplant_termine(world, fake):
     assert (result.outdated, result.pushed, result.entered) == (0, [], [])
 
 
-def test_the_check_enters_what_was_confirmed_in_the_app_but_never_the_transferred_termine(world, fake):
-    """No invitation wave at the release (WM-136): the check enters a Bestätigt Termin only when it
-    was confirmed in the app (Verlauf row of the stage change); the transferred ones have none."""
+def test_the_check_enters_every_bestaetigt_termin_also_the_transferred_ones(world, fake):
+    """WM-167 (Alex, 2026-12-01): the check enters every Bestätigt Termin from today on with date,
+    start and end and no event, with invitations, also one transferred from Slack (no Verlauf row
+    of a stage change; until WM-167 a person had to enter those)."""
     db = world.db
     calendar = caldav.get_calendar()
     confirmed = _confirmed(world)
@@ -418,13 +419,16 @@ def test_the_check_enters_what_was_confirmed_in_the_app_but_never_the_transferre
     result = caldav.check(db, calendar, TODAY)
     assert result.entered == [
         f"Termin {confirmed.id}: In den Kalender eingetragen. Eingeladen: Kim, Lea.",
+        f"Termin {transferred.id}: In den Kalender eingetragen. Eingeladen: Sam.",
         f"Termin {planned.id}: {caldav.BLOCKED_NOTE}",
     ]
-    assert "entered 2: Termin" in result.summary()
-    assert transferred.calendar_uid is None and not caldav.auto_entry(db, transferred)
+    assert "entered 3: Termin" in result.summary()
+    event = fake.event(transferred.calendar_uid)
+    assert (event.status, event.organizer, event.all_day) == ("CONFIRMED", ORGANIZER, False)
     assert _outbox(fake) == [
         ("REQUEST", "kim@example.org", "Einladung"),
         ("REQUEST", "lea@example.org", "Einladung"),
+        ("REQUEST", "sam@example.org", "Einladung"),
     ]
     by = db.scalars(
         sa.select(HistoryEntry.changed_by).where(
@@ -527,8 +531,8 @@ def test_course_page_enters_and_updates_the_calendar(world, fake, monkeypatch):
 
 def test_calendar_job_pushes_what_failed_while_the_calendar_was_down(world, fake, monkeypatch):
     """Calendar down: the change is saved and the event marked outdated; calendar back: the
-    scheduler job updates it once, writes a Verlauf row and names it in job_runs. Nothing is
-    created for transferred Termine, nothing deleted, events without a Termin untouched."""
+    scheduler job updates it once, writes a Verlauf row and names it in job_runs. A transferred
+    Bestätigt Termin is entered too (WM-167); nothing deleted, events without a Termin untouched."""
     from metrics.db import JobRun
     from tests.test_lists import _team
 
@@ -536,8 +540,10 @@ def test_calendar_job_pushes_what_failed_while_the_calendar_was_down(world, fake
     calendar = caldav.get_calendar()
     t = _confirmed(world)
     caldav.enter(db, calendar, t, "", "Kim")
-    never = workflow.create(db, world.basics(start_time="15:00", end_time="16:00", lead=world.sam.id), "Kim")
-    never.stage = workflow.BESTAETIGT  # as transferred from Slack: never entered automatically
+    transferred = workflow.create(
+        db, world.basics(start_time="15:00", end_time="16:00", lead=world.sam.id), "Kim"
+    )
+    transferred.stage = workflow.BESTAETIGT  # as transferred from Slack: no stage change in the Verlauf
     cancelled = _confirmed(world, start_time="17:00", end_time="18:00", lead=world.sam.id)
     caldav.enter(db, calendar, cancelled, "", "Kim")
     foreign = Event(
@@ -587,10 +593,11 @@ def test_calendar_job_pushes_what_failed_while_the_calendar_was_down(world, fake
         ("CANCEL", "sam@example.org", "Absage"),
         ("REQUEST", "kim@example.org", "Aktualisierung"),
         ("REQUEST", "lea@example.org", "Aktualisierung"),
+        ("REQUEST", "sam@example.org", "Einladung"),  # the transferred Termin, entered (WM-167)
     ]
     event = fake.event(db.get(type(t), t.id).calendar_uid)
     assert (event.start.hour, event.sequence) == (10, 1)
-    assert db.get(type(never), never.id).calendar_uid is None
+    assert db.get(type(transferred), transferred.id).calendar_uid is not None
     assert fake.event("extern-1").summary == "Laser" and fake.deletes == 0
     # Nothing left to push: the next run sends nothing.
     scheduler.run_job(scheduler.JOBS[-1], NOW)
@@ -1053,3 +1060,164 @@ def test_a_same_day_alternative_gets_its_own_blocker_and_old_uids_are_cancelled(
     caldav.check(db, calendar, TODAY)
     assert at(t.calendar_uid) == (dt.time(13), dt.time(15))
     assert {fake.event(uid).status for uid in uids} == {"CANCELLED"} and fake.deletes == 0
+
+
+# --- All-day blockers for Geplant Termine without times (WM-167) ------------------------------
+
+
+def test_ics_round_trip_all_day():
+    event = Event(
+        uid="zahlen-termin-8-cd34",
+        summary="Geplant: Löten",
+        start=dt.datetime(2026, 12, 31),
+        end=dt.datetime(2027, 1, 1),
+        status="TENTATIVE",
+        all_day=True,
+    )
+    text = caldav.to_ics(event)
+    assert "DTSTART;VALUE=DATE:20261231\r\n" in text and "DTEND;VALUE=DATE:20270101\r\n" in text
+    assert "TZID=" not in text.split("BEGIN:VEVENT")[1]
+    (back,) = caldav.parse_ics(text)
+    assert back == event
+    # Without DTEND an all-day event lasts the day; a timed one stays timed.
+    (bare,) = caldav.parse_ics(text.replace("DTEND;VALUE=DATE:20270101\r\n", ""))
+    assert (bare.all_day, bare.end) == (True, dt.datetime(2027, 1, 1))
+    timed = replace(
+        event, start=dt.datetime(2026, 12, 31, 9), end=dt.datetime(2026, 12, 31, 11), all_day=False
+    )
+    assert not caldav.parse_ics(caldav.to_ics(timed))[0].all_day
+    # All-day and timed differ as a "Termin" change, also at the same start and end.
+    midnight = replace(timed, start=event.start, end=event.end)
+    assert caldav.changes(event, midnight) == [
+        ("Termin", "31.12.2026 00:00–00:00", "31.12.2026 ganztägig"),
+    ]
+
+
+def _without_times(world, **extra):
+    return world.basics(support=[str(world.lea.id)], start_time="", end_time="", **extra)
+
+
+def _with_times(world):
+    return _without_times(world) | {"start_time": ["09:00"], "end_time": ["11:15"]}
+
+
+def test_a_geplant_termin_without_times_gets_an_all_day_blocker(world, fake):
+    """WM-167 (Alex, 2026-12-01): a Geplant Termin with a date but no times stands in the calendar
+    all day as "Geplant: …", tentative, nobody invited. Times added: the same event (UID) takes them;
+    removed: all-day again. Confirmed with times: the invitations go out."""
+    db = world.db
+    calendar = caldav.get_calendar()
+    t = workflow.create(db, _without_times(world), "Kim")
+    assert caldav.wants_blocker(t, TODAY)
+    assert caldav.push(db, calendar, t, "", "Kim") == caldav.BLOCKED_NOTE
+    uid = t.calendar_uid
+    text = fake.objects[f"{uid}.ics"][0]
+    assert f"DTSTART;VALUE=DATE:{NEXT_WEEK:%Y%m%d}" in text
+    assert f"DTEND;VALUE=DATE:{NEXT_WEEK + dt.timedelta(days=1):%Y%m%d}" in text
+    event = fake.event(uid)
+    assert event.all_day and event.start == dt.datetime.combine(NEXT_WEEK, dt.time())
+    assert event.summary.startswith(caldav.BLOCKER_PREFIX) and event.status == "TENTATIVE"
+    assert (event.organizer, event.attendees) == (None, [])
+    db.commit()
+    result = caldav.check(db, calendar, TODAY)  # nothing more to do
+    assert (result.outdated, result.pushed, result.entered) == (0, [], [])
+
+    # Times added: the same UID becomes a timed blocker.
+    workflow.save(db, t, _with_times(world), "Kim")
+    assert caldav.push(db, calendar, t, "", "Kim") == "Kalender aktualisiert: Termin."
+    event = fake.event(uid)
+    assert t.calendar_uid == uid and not event.all_day
+    assert (event.start, event.end) == (
+        dt.datetime.combine(NEXT_WEEK, dt.time(9)),
+        dt.datetime.combine(NEXT_WEEK, dt.time(11, 15)),
+    )
+    # Times removed: all-day again.
+    workflow.save(db, t, _without_times(world), "Kim")
+    assert caldav.push(db, calendar, t, "", "Kim") == "Kalender aktualisiert: Termin."
+    assert fake.event(uid).all_day and _outbox(fake) == []
+
+    # Confirming needs times; then the all-day blocker becomes the timed, real event.
+    workflow.save(db, t, _with_times(world), "Kim")
+    workflow.confirm(db, t, None, "Kim")
+    caldav.push(db, calendar, t, "", "Kim", defer=True)
+    assert t.calendar_state == CAL_PENDING and _outbox(fake) == []
+    caldav.check(db, calendar, TODAY)
+    event = fake.event(uid)
+    assert not event.all_day and event.status == "CONFIRMED" and event.start.hour == 9
+    assert not event.summary.startswith(caldav.BLOCKER_PREFIX)
+    assert _outbox(fake) == [
+        ("REQUEST", "kim@example.org", "Einladung"),
+        ("REQUEST", "lea@example.org", "Einladung"),
+    ]
+
+
+def test_an_all_day_blocker_confirmed_at_once_becomes_the_timed_event(world, fake):
+    """Times and confirmation in one go: "In Kalender eintragen" turns the all-day blocker into the
+    timed, real event under the same UID and invites."""
+    db = world.db
+    calendar = caldav.get_calendar()
+    t = workflow.create(db, _without_times(world), "Kim")
+    caldav.push(db, calendar, t, "", "Kim")
+    uid = t.calendar_uid
+    workflow.save(db, t, _with_times(world), "Kim")
+    workflow.confirm(db, t, None, "Kim")
+    assert caldav.enter(db, calendar, t, "", "Kim") == "Im Kalender bestätigt. Eingeladen: Kim, Lea."
+    event = fake.event(uid)
+    assert (event.all_day, event.status, event.start.hour) == (False, "CONFIRMED", 9)
+    assert len(_outbox(fake)) == 2
+
+
+def test_the_check_gives_geplant_termine_without_times_their_all_day_blockers(world, fake):
+    """Transferred Geplant Termine without times (WM-167): the next check run enters an all-day
+    blocker for each from today on, and mails nobody. One in the past or without a date gets none."""
+    db = world.db
+    calendar = caldav.get_calendar()
+    t = workflow.create(db, _without_times(world), "Kim")
+    past = workflow.create(db, _without_times(world), "Kim")
+    past.date = TODAY - dt.timedelta(days=1)
+    undated = workflow.create(db, _without_times(world), "Kim")
+    undated.date = None
+    db.flush()
+    result = caldav.check(db, calendar, TODAY)
+    assert result.entered == [f"Termin {t.id}: {caldav.BLOCKED_NOTE}"]
+    assert fake.event(t.calendar_uid).all_day
+    assert past.calendar_uid is None and undated.calendar_uid is None
+    assert _outbox(fake) == [] and caldav.check(db, calendar, TODAY).entered == []
+
+
+def test_alternatives_of_a_termin_without_times_get_all_day_or_their_own_times(world, fake):
+    """WM-167: an alternative without times of its own on a Termin without times blocks its whole
+    day; one with its own start and end blocks those times. Same UID scheme."""
+    db = world.db
+    calendar = caldav.get_calendar()
+    plain, own = NEXT_WEEK + dt.timedelta(days=1), NEXT_WEEK + dt.timedelta(days=2)
+    form = _without_times(
+        world, alt_date=[plain.isoformat(), own.isoformat()], alt_start=["", "14:00"], alt_end=["", "17:00"]
+    )
+    t = workflow.create(db, form, "Kim")
+    note = caldav.push(db, calendar, t, "", "Kim")
+    assert "2 Alternativdaten als „Geplant“ im Kalender eingetragen." in note
+    plain_uid, own_uid = (caldav.alt_uid(t.calendar_uid, a) for a in t.alternatives)
+    assert plain_uid == f"{t.calendar_uid}-alternativ-{plain:%Y%m%d}-{t.alternatives[0].id}"
+    whole, timed = fake.event(plain_uid), fake.event(own_uid)
+    assert whole.all_day and whole.start == dt.datetime.combine(plain, dt.time())
+    assert whole.summary.startswith(caldav.ALT_PREFIX) and whole.status == "TENTATIVE"
+    assert not timed.all_day and (timed.start, timed.end) == (
+        dt.datetime.combine(own, dt.time(14)),
+        dt.datetime.combine(own, dt.time(17)),
+    )
+    assert fake.event(t.calendar_uid).all_day and _outbox(fake) == []
+    db.commit()
+    assert caldav.check(db, calendar, TODAY).pushed == []  # nothing more to do
+
+
+def test_a_mirror_never_gets_an_all_day_blocker(world, fake, public, makerspace):
+    db = world.db
+    calendar = caldav.get_calendar()
+    world.context.public_calendar = True
+    world.makerspace.makerspace_calendar = True
+    t = workflow.create(db, _without_times(world, place_id=world.makerspace.id), "Kim")
+    caldav.push(db, calendar, t, "", "Kim")
+    assert fake.event(t.calendar_uid).all_day
+    caldav.check(db, calendar, TODAY)
+    assert public.objects == {} and makerspace.objects == {}

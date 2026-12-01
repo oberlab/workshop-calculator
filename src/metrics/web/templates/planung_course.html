@@ -562,9 +562,11 @@
       {% if t.stage == "Geplant" %}
         {% if t.calendar_uid and calendar.responses and t.calendar_state == "outdated" %}<p class="help">Der Termin ist wieder geplant: sein Kalendereintrag wird abgesagt, sobald der Kalender erreichbar ist.</p>
         {% elif t.calendar_uid and calendar.responses %}<p class="help">Mit einem Kalendereintrag mit Einladungen verknüpft; er bleibt unverändert, bis der Termin bestätigt ist.</p>
+        {% elif t.calendar_uid and not calendar.has_times %}<p class="help">Steht ganztägig als „Geplant“ im Kalender, ohne Einladungen. Mit Beginn und Ende steht er zu diesen Zeiten dort.</p>
         {% elif t.calendar_uid %}<p class="help">Steht als „Geplant“ im Kalender, ohne Einladungen. Mit „Bestätigen“ wird daraus der richtige Eintrag{% if calendar.invitations %}, und Kursleitung und Unterstützung werden eingeladen{% endif %}.</p>
         {% elif calendar.has_times %}<p class="help">Kommt als „Geplant“ in den Kalender, ohne Einladungen.</p>
-        {% else %}<p class="help">Mit Datum, Beginn und Ende steht der Termin als „Geplant“ im Kalender, ohne Einladungen.</p>{% endif %}
+        {% elif calendar.has_date %}<p class="help">Kommt ganztägig als „Geplant“ in den Kalender, ohne Einladungen.</p>
+        {% else %}<p class="help">Mit einem Datum steht der Termin als „Geplant“ im Kalender, ohne Einladungen (ganztägig, bis Beginn und Ende feststehen).</p>{% endif %}
       {% elif t.calendar_uid %}
         {% if t.calendar_state == "missing" %}<p class="help">Der Kalendereintrag ist verschwunden.</p>
         {% elif t.calendar_state == "outdated" %}<p class="help">Der Kalendereintrag weicht vom Termin ab. „Kalender aktualisieren“ übernimmt die Angaben des Termins{% if calendar.invitations %} und schickt den Eingeladenen eine Aktualisierung{% endif %}; sonst macht das der Kalenderabgleich innerhalb von 15 Minuten:</p>
