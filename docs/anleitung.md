@@ -83,6 +83,7 @@ Manche Hinweise **blockieren „Final bestätigen“**, bis die Angaben stimmen:
 - Im Formular mit Plus und Minus die Teilnehmenden zählen (weiblich, männlich, divers, keine Angabe), bei Bedarf die Herkunft (eine Zahl je Gemeinde, zusammen so viele wie Teilnehmende) und eine Notiz. **Fertig** speichert.
 - Danach in Mein Bereich **Abschließen**: auf der Kursseite die übrigen Angaben prüfen und **Final bestätigen**.
 - Am Nachmittag vor einem bestätigten Termin schickt Slack allen im Team eine Erinnerung mit Zeit, Ort, Team und Material.
+- Ist ein Termin eine Woche vorher noch geplant, zeigt er den wichtigen Hinweis „Geplant, Termin bald“ (auch in Mein Bereich der Kursleitung). Die Kursleitung bekommt außerdem 7 und 2 Tage vorher morgens eine Slack-Nachricht: bestätigen oder absagen? Mit Alternativdaten zählt das früheste Datum.
 
 ## Material und Kontakte auf der Kursseite
 

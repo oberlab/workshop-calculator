@@ -54,11 +54,12 @@ The `scheduler` service runs from the app's image (`metrics scheduler`, code in 
 | Job | When (Europe/Berlin) | What | Overdue on `/healthz` |
 | --- | --- | --- | --- |
 | `stage-moves` | daily 00:15 | Termine in stage Bestätigt with a past date move to Durchgeführt (recorded in the Verlauf as `scheduler`); Geplant ones are not moved | no success for 26 h |
-| `hints` | daily 00:30 | recomputes every hint (some depend on the date, e.g. "Geplant, Datum vorbei"); same as `metrics hints` | no success for 26 h |
+| `hints` | daily 00:30 | recomputes every hint (some depend on the date, e.g. "Geplant, Datum vorbei" and "Geplant, Termin bald"); same as `metrics hints` | no success for 26 h |
 | `backup` | daily 03:30 | `pg_dump` into `backups/nightly/`, see below | no success for 26 h |
 | `login-sessions` | daily 04:00 | deletes login session rows 30 days after they expired | no success for 26 h |
 | `slack-after-course` | daily 09:00 | DM to the Kursleitung 1, 2, 3 and 7 days after a Termin (from Bestätigt on) while participants or Herkunft are missing, with the link to the phone form | no success for 26 h |
 | `slack-weekly-status` | daily 09:00, sends on Monday | status to the team channel: this year's Einsätze and Teilnehmende and this week's Termine; a missed Monday is caught up on a later day of the same week, one message per week | no success for 26 h |
+| `slack-confirm-reminder` | daily 09:00 | DM to the Kursleitung of a Termin still Geplant 7 and 2 days before its date (the earliest of its date and its alternative dates): confirm or cancel | no success for 26 h |
 | `slack-reminders` | daily 15:00 | DM to everyone on the team of a Bestätigt Termin of tomorrow: time, place, team, equipment | no success for 26 h |
 | `calendar` | every 15 minutes | the calendar check: pushes pending and failed event updates, marks missing or changed events, reads the answers to invitations, lists events without a Termin on "Prüfen"; never creates or deletes an event | no success for 45 min |
 | `kimai` | every hour | reads approved absences and contract weekly hours from Kimai Cloud (read only; off without `KIMAI_URL`/`KIMAI_TOKEN`); an absence that disappears is marked withdrawn, never deleted; refreshes the hints of the affected days | no success for 3 h |

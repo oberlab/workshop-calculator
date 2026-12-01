@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 import pytest
 
-from metrics import auth, logins
+from metrics import auth, hints, logins
 from metrics.db import ABGESAGT, ABGESCHLOSSEN, CONFIRMED, Appointment, CalendarResponse, Context
 from metrics.planning import lanes, mine, workflow
 from metrics.planning.mine import monday_of
@@ -69,6 +69,13 @@ def plan(world):
     return w, {"a": a.id, "b": b.id, "held": held.id, "late": late.id}
 
 
+def _soon(w, ids, *names) -> set[int]:
+    """Those of the named Geplant Termine that are close enough for "geplant-bald" (WM-165): next
+    week's Termine are, depending on today's weekday."""
+    until = TODAY + dt.timedelta(days=hints.SOON_DAYS)
+    return {ids[n] for n in names if w.db.get(Appointment, ids[n]).date <= until}
+
+
 def _ids(html: str, pattern: str = r"(?:\?termin=|/nach-dem-kurs/)(\d+)") -> set[int]:
     return {int(i) for i in re.findall(pattern, html)}
 
@@ -89,9 +96,10 @@ def test_each_member_sees_exactly_their_own_tasks_and_termine(plan, monkeypatch)
     assert kim.status_code == lea.status_code == sam.status_code == 200
 
     # Zu erledigen: only Termine the person leads; Kim must enter the participants.
-    assert _ids(_section(kim.text, "aufgaben")) == {ids["held"]}
+    # Plus a Geplant Termin within a week ("geplant-bald"), for its lead only.
+    assert _ids(_section(kim.text, "aufgaben")) == {ids["held"]} | _soon(w, ids, "a")
     assert "Teilnehmende eintragen" in kim.text
-    assert _ids(_section(lea.text, "aufgaben")) == set()  # Lea was only support on the held one
+    assert _ids(_section(lea.text, "aufgaben")) == _soon(w, ids, "b")  # only support on the held one
     assert _ids(_section(sam.text, "aufgaben")) == {ids["late"]}
     assert "Datum vorbei" in sam.text and "Datum vorbei" not in kim.text
 
@@ -120,8 +128,10 @@ def test_sidebar_counter_matches_zu_erledigen(plan, monkeypatch):
     """WM-114 done when: the counter matches Mein Bereich (tasks for the lead only)."""
     w, ids = plan
     kim, lea = _as(monkeypatch, "Kim", "kc-kim"), _as(monkeypatch, "Lea", "kc-lea", first=False)
-    assert _counter(kim.get("/planung").text) == "1"  # the held course without participants
-    assert _counter(lea.get("/mein-bereich").text) is None  # Lea is only support: no task
+    soon_a, soon_b = len(_soon(w, ids, "a")), len(_soon(w, ids, "b"))
+    assert _counter(kim.get("/planung").text) == str(1 + soon_a)  # the held course without participants
+    # Lea is only support on the held one: no task (but "geplant-bald" on her own Termin B).
+    assert _counter(lea.get("/mein-bereich").text) == (str(soon_b) if soon_b else None)
     # An unanswered invitation is a task too, also for support.
     w.db.add(
         CalendarResponse(
@@ -130,11 +140,27 @@ def test_sidebar_counter_matches_zu_erledigen(plan, monkeypatch):
     )
     w.db.commit()
     html = kim.get("/mein-bereich").text
-    assert _counter(html) == "2" == str(len(mine.tasks(w.db, w.kim, TODAY)))
+    assert _counter(html) == str(2 + soon_a) == str(len(mine.tasks(w.db, w.kim, TODAY)))
     for person, subject in ((w.kim, "kc-kim"), (w.lea, "kc-lea"), (w.sam, "kc-sam")):
         assert mine.task_count(w.db, subject, TODAY) == len(mine.tasks(w.db, person, TODAY))
     assert mine.task_count(w.db, "kc-neu", TODAY) == 0  # no linked Person
     assert _counter(_as(monkeypatch, "Neu", "kc-neu", first=False).get("/planung").text) is None
+
+
+def test_a_geplant_termin_within_a_week_is_a_task_for_its_lead(world, monkeypatch):
+    """WM-165: "geplant-bald" shows in Zu erledigen of the Kursleitung, not of the support."""
+    w = world
+    t = _termin(w, TODAY + dt.timedelta(days=3), w.sam, [w.lea])
+    w.db.commit()
+    [task] = mine.tasks(w.db, w.sam, TODAY)
+    assert (task.t.id, task.level, task.text) == (
+        t.id,
+        hints.WICHTIG,
+        "Noch geplant, Termin in 3 Tagen: bestätigen oder absagen?",
+    )
+    assert mine.tasks(w.db, w.lea, TODAY) == []
+    sam = _as(monkeypatch, "Sam", "kc-sam").get("/mein-bereich").text
+    assert _ids(_section(sam, "aufgaben")) == {t.id} and "Termin in 3 Tagen" in sam
 
 
 def test_workload_counts_estimated_hours_of_lead_and_support(plan, monkeypatch):

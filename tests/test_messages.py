@@ -15,8 +15,8 @@ import pytest
 import sqlalchemy as sa
 
 from metrics import messages, metrics, scheduler
-from metrics.db import ABGESCHLOSSEN, SlackMessage
-from metrics.instance import Messages, load_instance
+from metrics.db import ABGESCHLOSSEN, AlternativeDate, SlackMessage
+from metrics.instance import Messages, load_instance, load_messages
 from metrics.planning import workflow
 from metrics.planning.workload import monday_of
 from metrics.scheduler import LOCAL, Scheduler
@@ -77,7 +77,8 @@ def slack(monkeypatch):
 
 
 def switched_on(monkeypatch, **switches):
-    values = dict(after_course=True, reminder=True, weekly_status=True, channel=CHANNEL) | switches
+    on = dict(after_course=True, reminder=True, weekly_status=True, confirm_reminder=True)
+    values = on | {"channel": CHANNEL} | switches
     instance = dataclasses.replace(load_instance(EXAMPLE_INSTANCE), messages=Messages(**values))
     monkeypatch.setattr(messages, "get_instance", lambda: instance)
 
@@ -423,3 +424,84 @@ def test_http_429_and_5xx_are_retried_but_a_broken_connection_never(team, slack)
     assert scheduler.run_job(job, at(WEDNESDAY, 16)) is True
     assert len(slack.posts) == 2
     assert sorted(r.status for r in rows(w.db)) == ["sent", "sent", "unclear"]
+
+
+# --- Before a Geplant Termin (WM-165) -----------------------------------------------------------
+
+
+def run_confirm_reminders(first: dt.date, last: dt.date) -> None:
+    """The 09:00 run every day from `first` to `last`, each twice (a second run sends nothing new)."""
+    day = first
+    while day <= last:
+        messages.send_confirm_reminders(at(day, 9))
+        messages.send_confirm_reminders(at(day, 10))
+        day += dt.timedelta(days=1)
+
+
+def test_the_confirm_reminder_goes_to_the_lead_seven_and_two_days_before(team, slack):
+    w = team
+    day = TODAY + dt.timedelta(days=12)
+    t = _termin(w, day, w.kim, [w.lea])
+    w.db.commit()
+    run_confirm_reminders(day - dt.timedelta(days=10), day + dt.timedelta(days=1))
+    assert [c for c, _ in slack.posts] == ["U0KIM00001", "U0KIM00001"]  # never the support
+    first, second = slack.to("U0KIM00001")
+    assert (
+        first
+        == second
+        == (
+            f"„Löten“ am {messages.day_label(day)} (09:00–11:15 Uhr, Grundschule Musterstadt) ist noch "
+            f"geplant: bestätigen oder absagen?\n<{BASE}/planung/{t.course_id}?termin={t.id}|Termin ansehen>"
+        )
+    )
+    assert [(r.kind, r.key, r.status) for r in rows(w.db)] == [
+        ("confirm_reminder", f"confirm_reminder:{t.id}:{day}:7", "sent"),
+        ("confirm_reminder", f"confirm_reminder:{t.id}:{day}:2", "sent"),
+    ]
+
+
+def test_no_confirm_reminder_if_confirmed_without_lead_or_slack_id_or_switched_off(team, slack, monkeypatch):
+    w = team
+    day = TODAY + dt.timedelta(days=9)
+    confirmed(w, day, w.kim)
+    cancelled = confirmed(w, day, w.kim)  # Geplant Termine are deleted, not cancelled
+    workflow.cancel(w.db, cancelled, "Schule hat abgesagt", "Test")
+    _termin(w, day, None)
+    w.lea.slack_id = None
+    _termin(w, day, w.lea)
+    w.db.commit()
+    seven_before = day - dt.timedelta(days=7)
+    assert messages.send_confirm_reminders(at(seven_before, 9)) == "0 confirm reminders sent, 0 already sent"
+    assert slack.posts == [] and rows(w.db) == []
+
+    _termin(w, day, w.sam)
+    w.db.commit()
+    switched_on(monkeypatch, confirm_reminder=False)
+    off = messages.send_confirm_reminders(at(seven_before, 9))
+    assert off == "switched off ([messages] confirm_reminder)"
+    assert slack.posts == []
+    switched_on(monkeypatch)
+    assert messages.send_confirm_reminders(at(seven_before, 9)) == "1 confirm reminders sent, 0 already sent"
+    assert [c for c, _ in slack.posts] == ["U0SAM00001"]
+
+
+def test_the_confirm_reminder_counts_from_the_earliest_alternative_date(team, slack):
+    w = team
+    day = TODAY + dt.timedelta(days=30)
+    early = TODAY + dt.timedelta(days=10)
+    t = _termin(w, day, w.kim)
+    w.db.add(AlternativeDate(appointment_id=t.id, date=early, start_time=time(14), end_time=time(16)))
+    w.db.commit()
+    run_confirm_reminders(early - dt.timedelta(days=8), early)
+    [first, second] = slack.to("U0KIM00001")
+    assert first.startswith(f"„Löten“ am {messages.day_label(early)} (Alternativdatum, 14:00–16:00 Uhr, ")
+    assert [r.key for r in rows(w.db)] == [
+        f"confirm_reminder:{t.id}:{early}:7",
+        f"confirm_reminder:{t.id}:{early}:2",
+    ]
+
+
+def test_the_confirm_reminder_switch_loads():
+    assert load_messages({"messages": {"confirm_reminder": True}}).confirm_reminder is True
+    assert load_messages({"messages": {}}).confirm_reminder is False
+    assert load_instance(EXAMPLE_INSTANCE).messages.confirm_reminder is False

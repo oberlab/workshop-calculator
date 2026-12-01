@@ -31,7 +31,8 @@ Stored, not computed per request: the findings are written to `hints` (`refresh`
 counts, the "Prüfen" queue and later Mein Bereich are plain queries instead of running every rule
 over every Termin on each page. `refresh(session, ids)` recomputes the given Termine and their
 same-day neighbours after a change (WM-110 calls it after saving); the scheduler job `hints`
-recomputes everything nightly, since some rules depend on the date ("Geplant, Datum vorbei").
+recomputes everything nightly, since some rules depend on the date ("Geplant, Datum vorbei",
+"Geplant, Termin bald").
 """
 
 import datetime as dt
@@ -393,6 +394,48 @@ def planned_in_past(t: Appointment, facts: Facts):
     if t.date and t.date < facts.today:
         return ["Datum vorbei, nie bestätigt: durchgeführt oder löschen?"]
     return []
+
+
+# "Geplant, Termin bald" warns this many days ahead (WM-165); the Slack DM `confirm_reminder` uses
+# the same earliest date (`earliest_option`).
+SOON_DAYS = 7
+
+
+@dataclass(frozen=True)
+class Option:
+    """A date a Geplant Termin may take place on: its own or an alternative's, with the times then."""
+
+    date: dt.date
+    start: dt.time | None
+    end: dt.time | None
+    alternative: bool
+
+
+def earliest_option(t: Appointment, day: dt.date) -> Option | None:
+    """The earliest date from `day` on that a Geplant Termin may still take place: its own date or
+    one of its alternatives (WM-139), whichever comes first; alternatives already past do not count.
+    None once its own date is past ("geplant-vorbei" takes over) or when it has no date at all."""
+    if t.date is not None and t.date < day:
+        return None
+    options = [Option(t.date, t.start_time, t.end_time, False)] if t.date else []
+    options += [Option(a.date, *a.times(t), True) for a in t.alternatives if a.date >= day]
+    return min(options, key=lambda o: (o.date, o.alternative), default=None)
+
+
+@rule("geplant-bald", WICHTIG, "Geplant, Termin bald", stages=(GEPLANT,))
+def planned_soon(t: Appointment, facts: Facts):
+    """Still Geplant and its earliest date (its own or an alternative's, `earliest_option`) is today
+    or within SOON_DAYS. From the day after its own date on, "geplant-vorbei" shows instead. The key
+    is the date, so an accepted hint stays accepted while the days count down."""
+    option = earliest_option(t, facts.today)
+    if option is None:
+        return []
+    days = (option.date - facts.today).days
+    if days > SOON_DAYS:
+        return []
+    when = "heute" if days == 0 else "morgen" if days == 1 else f"in {days} Tagen"
+    what = "Alternativdatum" if option.alternative else "Termin"
+    return [Finding(f"Noch geplant, {what} {when}: bestätigen oder absagen?", key=f"datum:{option.date}")]
 
 
 def _in_planning(t: Appointment, today: dt.date) -> bool:

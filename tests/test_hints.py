@@ -190,7 +190,8 @@ def test_rule_pflicht_bestaetigt():
 
 def test_required_fields_never_apply_to_planned_or_locked_termine():
     bare = {"start": None, "end": None, "lead": None, "female": None, "male": None, "place": None}
-    assert found(termin(stage=GEPLANT, date=TODAY + dt.timedelta(days=1), **bare)) == []
+    later = TODAY + dt.timedelta(days=hints.SOON_DAYS + 1)  # not yet "geplant-bald"
+    assert found(termin(stage=GEPLANT, date=later, **bare)) == []
     # Abgeschlossen legacy rows never had start and end: no required-field hints.
     assert (
         found(termin(stage=ABGESCHLOSSEN, date=dt.date(2020, 3, 1), source="baseline", **bare, total=12))
@@ -293,6 +294,47 @@ def test_rule_geplant_vorbei():
     hit = only(found(termin(stage=GEPLANT, date=TODAY - dt.timedelta(days=1))), "geplant-vorbei")
     assert hit.level == "Kritisch" and not hit.blocking
     assert found(termin(stage=GEPLANT, date=None)) == []
+
+
+@pytest.mark.parametrize(
+    ("days", "text"),
+    [
+        (7, "Noch geplant, Termin in 7 Tagen: bestätigen oder absagen?"),
+        (2, "Noch geplant, Termin in 2 Tagen: bestätigen oder absagen?"),
+        (1, "Noch geplant, Termin morgen: bestätigen oder absagen?"),
+        (0, "Noch geplant, Termin heute: bestätigen oder absagen?"),
+    ],
+)
+def test_rule_geplant_bald(days, text):
+    """WM-165: a Termin still Geplant within a week of its date; the day after, only "geplant-vorbei"."""
+    day = TODAY + dt.timedelta(days=days)
+    hit = only(found(termin(stage=GEPLANT, date=day)), "geplant-bald")
+    assert (hit.text, hit.level, hit.blocking, hit.key) == (text, "Wichtig", False, f"datum:{day}")
+    assert "geplant-vorbei" not in rules_of(found(termin(stage=GEPLANT, date=day)))
+
+
+def test_rule_geplant_bald_not_too_early_late_or_in_other_stages():
+    assert "geplant-bald" not in rules_of(found(termin(stage=GEPLANT, date=TODAY + dt.timedelta(days=8))))
+    past = rules_of(found(termin(stage=GEPLANT, date=TODAY - dt.timedelta(days=1))))
+    assert "geplant-vorbei" in past and "geplant-bald" not in past
+    for stage in (BESTAETIGT, ABGESAGT):
+        assert "geplant-bald" not in rules_of(found(termin(stage=stage, date=TODAY + dt.timedelta(days=2))))
+
+
+def test_rule_geplant_bald_counts_from_the_earliest_alternative():
+    t = termin(stage=GEPLANT, date=TODAY + dt.timedelta(days=20))
+    t.alternatives = [
+        AlternativeDate(date=TODAY - dt.timedelta(days=1)),  # past: no longer an option
+        AlternativeDate(date=TODAY + dt.timedelta(days=3), start_time=T(14), end_time=T(15)),
+    ]
+    hit = only(found(t), "geplant-bald")
+    assert hit.text == "Noch geplant, Alternativdatum in 3 Tagen: bestätigen oder absagen?"
+    t.alternatives = [AlternativeDate(date=TODAY + dt.timedelta(days=9))]
+    assert "geplant-bald" not in rules_of(found(t))
+    # Its own date first: from the day after it, "geplant-vorbei" alone, even with a later alternative.
+    t = termin(stage=GEPLANT, date=TODAY - dt.timedelta(days=1))
+    t.alternatives = [AlternativeDate(date=TODAY + dt.timedelta(days=1))]
+    assert "geplant-bald" not in rules_of(found(t)) and "geplant-vorbei" in rules_of(found(t))
 
 
 def _planned(id, start, end, **kwargs):
@@ -600,8 +642,8 @@ def _complete(db, termin_: Appointment) -> Appointment:
 
 def test_refresh_stores_hints_and_follows_a_moved_termin(seeded):
     course = courses.create_course(seeded, by="Kim")
-    a = courses.add_appointment(seeded, course, by="Kim", date=TODAY + dt.timedelta(days=5), stage=GEPLANT)
-    b = courses.add_appointment(seeded, course, by="Kim", date=TODAY + dt.timedelta(days=5), stage=GEPLANT)
+    a = courses.add_appointment(seeded, course, by="Kim", date=TODAY + dt.timedelta(days=10), stage=GEPLANT)
+    b = courses.add_appointment(seeded, course, by="Kim", date=TODAY + dt.timedelta(days=10), stage=GEPLANT)
     hints.refresh(seeded, [a.id], TODAY)
     stored = seeded.scalars(sa.select(StoredHint)).all()
     assert sorted((h.appointment_id, h.rule, h.other_appointment_id) for h in stored) == [
@@ -611,7 +653,7 @@ def test_refresh_stores_hints_and_follows_a_moved_termin(seeded):
         (b.id, "selber-tag", a.id),
     ]
     # Moving one Termin away clears the hints on both, including the one left behind.
-    a.date = TODAY + dt.timedelta(days=9)
+    a.date = TODAY + dt.timedelta(days=12)
     hints.refresh(seeded, [a.id], TODAY)
     assert seeded.scalars(sa.select(StoredHint)).all() == []
 

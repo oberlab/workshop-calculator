@@ -133,7 +133,8 @@ def move_past_appointments(now: datetime) -> str:
 
 
 def recompute_hints(now: datetime) -> str:
-    """Every hint anew (WM-113): some rules depend on the date, e.g. "Geplant, Datum vorbei"."""
+    """Every hint anew (WM-113): some rules depend on the date, e.g. "Geplant, Datum vorbei" and
+    "Geplant, Termin bald" (WM-165)."""
     with get_sessionmaker()() as session, session.begin():
         found = hints.refresh_all(session, now.astimezone(LOCAL).date())
     levels = [f.level for f in found]
@@ -166,6 +167,13 @@ def slack_after_course(now: datetime) -> str:
     from metrics import messages
 
     return messages.send_after_course(now)
+
+
+def slack_confirm_reminder(now: datetime) -> str:
+    """The DM to the lead 7 and 2 days before a Termin that is still Geplant (WM-165)."""
+    from metrics import messages
+
+    return messages.send_confirm_reminders(now)
 
 
 def slack_reminders(now: datetime) -> str:
@@ -209,6 +217,7 @@ JOBS: tuple[Job, ...] = (
     # Slack messages (WM-130): after the stage moves and the hints, so they see today's state.
     Job("slack-after-course", SLACK_MORNING, slack_after_course),
     Job("slack-weekly-status", SLACK_MORNING, slack_weekly_status),
+    Job("slack-confirm-reminder", SLACK_MORNING, slack_confirm_reminder),
     Job("slack-reminders", SLACK_AFTERNOON, slack_reminders),
     Job("kimai", Every(timedelta(hours=1)), sync_kimai),
     Job("calendar", Every(timedelta(minutes=15)), check_calendar),

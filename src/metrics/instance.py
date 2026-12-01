@@ -192,6 +192,7 @@ class Messages:
     after_course: bool = False
     reminder: bool = False
     weekly_status: bool = False
+    confirm_reminder: bool = False
     channel: str | None = None
 
 
@@ -202,6 +203,7 @@ def load_messages(config: dict) -> Messages:
         after_course=bool(entry.get("after_course", False)),
         reminder=bool(entry.get("reminder", False)),
         weekly_status=bool(entry.get("weekly_status", False)),
+        confirm_reminder=bool(entry.get("confirm_reminder", False)),
         channel=channel,
     )
 

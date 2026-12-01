@@ -1,6 +1,6 @@
 """Slack messages of the bot after the switch (WM-130, PROPOSAL.md 4.7 and 4.10).
 
-Three scheduler jobs, each with its own switch in the instance config (`[messages]`, all off by
+Four scheduler jobs, each with its own switch in the instance config (`[messages]`, all off by
 default) and all of them off while SLACK_BOT_TOKEN is not set:
 
 - After the course (`after_course`, daily at 09:00): a DM to the Kursleitung of a Termin from
@@ -16,6 +16,10 @@ default) and all of them off while SLACK_BOT_TOKEN is not set:
   this calendar year, counted exactly like the key figures on the front page (`metrics.metrics.totals`,
   period "this_year"), and the Termine of this week from today to Sunday (Bestätigt, Geplant
   marked). One message per week (key `weekly_status:{monday}`).
+- Before a Geplant Termin (`confirm_reminder`, daily at 09:00, WM-165): a DM to the Kursleitung of a
+  Termin that is still Geplant 7 and 2 days before its earliest date (its own or an alternative's,
+  `hints.earliest_option`, the same date the hint "geplant-bald" counts down to): confirm or cancel.
+  Moving the Termin to another day gives new DMs for the new day.
 
 At most once: every message gets a key (occasion, Termin, date, person) and a row in
 `slack_messages` is written before the request goes out. A row that is `sent`, still `sending` or
@@ -43,7 +47,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, selectinload
 
@@ -53,6 +57,7 @@ from metrics.db import (
     BESTAETIGT,
     DURCHGEFUEHRT,
     GEPLANT,
+    AlternativeDate,
     Appointment,
     Course,
     Person,
@@ -69,9 +74,13 @@ log = logging.getLogger(__name__)
 API_URL = "https://slack.com/api/chat.postMessage"
 
 AFTER_COURSE, REMINDER, WEEKLY_STATUS = "after_course", "reminder", "weekly_status"
+CONFIRM_REMINDER = "confirm_reminder"
+# Days before a Geplant Termin on which its lead is asked to confirm or cancel it (WM-165).
+CONFIRM_DAYS = (7, 2)
 # Days after the Termin on which the lead gets the DM while something is missing.
 AFTER_DAYS = (1, 2, 3, 7)
-# Stages that get messages about a Termin: from Bestätigt on, never Geplant or Abgesagt.
+# Stages that get messages about a Termin: from Bestätigt on, never Abgesagt (and Geplant only the
+# confirm_reminder).
 REMINDED = (BESTAETIGT, DURCHGEFUEHRT)
 # The weekly status goes out on Monday; a later day of the same week catches up if Monday's run was
 # missed (one message per week, so it never goes out twice).
@@ -314,6 +323,23 @@ def reminder_text(t: Appointment) -> str:
     return "\n".join(lines)
 
 
+def confirm_reminder_text(t: Appointment, option: hints.Option) -> str:
+    if option.start and option.end:
+        when = f"{option.start:%H:%M}–{option.end:%H:%M} Uhr"
+    elif option.start:
+        when = f"ab {option.start:%H:%M} Uhr"
+    else:
+        when = "Uhrzeit noch offen"
+    which = "Alternativdatum, " if option.alternative else ""
+    text = (
+        f"„{title(t)}“ am {day_label(option.date)} ({which}{when}, {place_label(t)}) ist noch geplant: "
+        "bestätigen oder absagen?"
+    )
+    if base := _base():
+        text += "\n" + link(f"{base}/planung/{t.course_id}?termin={t.id}", "Termin ansehen")
+    return text
+
+
 def number(value: int) -> str:
     """1.234 like the front page (German thousands separator)."""
     return f"{value:,}".replace(",", ".")
@@ -367,6 +393,7 @@ def _load(stmt):
         selectinload(Appointment.support),
         selectinload(Appointment.origins),
         selectinload(Appointment.equipment),
+        selectinload(Appointment.alternatives),
     )
 
 
@@ -392,6 +419,28 @@ def after_course_due(session: Session, today: dt.date) -> list[tuple[Appointment
         days = (today - t.date).days
         if days in AFTER_DAYS and _reachable(t.lead) and after.open_for_entry(t) and after.gaps(t).any:
             due.append((t, days))
+    return due
+
+
+def confirm_reminders_due(session: Session, today: dt.date) -> list[tuple[Appointment, hints.Option, int]]:
+    """Geplant Termine whose lead is asked today to confirm or cancel, with the earliest date and the
+    days until it. Termine without a lead or without the lead's Slack ID get none."""
+    until = today + dt.timedelta(days=max(CONFIRM_DAYS))
+    in_range = AlternativeDate.date.between(today, until)
+    found = session.scalars(
+        _load(select(Appointment))
+        .where(
+            Appointment.stage == GEPLANT,
+            Appointment.lead_id.is_not(None),
+            or_(Appointment.date.between(today, until), Appointment.alternatives.any(in_range)),
+        )
+        .order_by(Appointment.date, Appointment.id)
+    )
+    due = []
+    for t in found:
+        option = hints.earliest_option(t, today)
+        if option is not None and (option.date - today).days in CONFIRM_DAYS and _reachable(t.lead):
+            due.append((t, option, (option.date - today).days))
     return due
 
 
@@ -496,6 +545,34 @@ def send_after_course(now: dt.datetime) -> str:
             person_id=person_id,
         )
     return _done(outcome, "after-course DMs")
+
+
+def send_confirm_reminders(now: dt.datetime) -> str:
+    client, off = _ready(CONFIRM_REMINDER)
+    if client is None:
+        return off or ""
+    today = occasion(now, SLACK_MORNING)
+    if today is None:
+        return _too_late(SLACK_MORNING, now, "confirm reminders")
+    with get_sessionmaker()() as session:
+        due = [
+            (t.id, option.date, days, t.lead_id, t.lead.slack_id, confirm_reminder_text(t, option))
+            for t, option, days in confirm_reminders_due(session, today)
+        ]
+    outcome = Outcome()
+    for t_id, day, days, person_id, slack_id, text in due:
+        deliver(
+            client,
+            outcome,
+            now,
+            key=f"{CONFIRM_REMINDER}:{t_id}:{day.isoformat()}:{days}",
+            kind=CONFIRM_REMINDER,
+            channel=slack_id,
+            text=text,
+            appointment_id=t_id,
+            person_id=person_id,
+        )
+    return _done(outcome, "confirm reminders")
 
 
 def send_reminders(now: dt.datetime) -> str:

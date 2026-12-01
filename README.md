@@ -16,7 +16,7 @@ A lean course planning, tracking and analysis platform for a makerspace. The tea
 - **Contacts:** a contact person at a place can be chosen on the course page (panel "Kontakt"). Contacts are shown only on the course and place pages, never in the analysis or exports, and are deleted on request.
 - **Corrections:** an Abgeschlossen Termin is locked; the team proposes a correction ("Korrektur vorschlagen"), and it changes the figures only once an admin confirms it on "Prüfen".
 - **Course calendar** (optional): with a CalDAV calendar, each confirmed Termin can be entered as one event; lead and support are invited and get updates and cancellations from the calendar server. The app never deletes events.
-- **Slack messages** (optional, each switched on in the instance config): a DM to the lead after the course while participants are missing, a reminder to the team the day before, and a weekly status to the team channel.
+- **Slack messages** (optional, each switched on in the instance config): a DM to the lead after the course while participants are missing, a reminder to the team the day before, a DM to the lead 7 and 2 days before a Termin that is still Geplant, and a weekly status to the team channel.
 
 **Analysis** (sidebar group "Auswertung"):
 
@@ -114,7 +114,7 @@ Sections of `config.toml`:
 | `[calendar]` | First month of the school year. |
 | `[target_groups]`, `[[projects]]` | Teacher-training contexts and project pages. Both are added to the Kontexte list when the baseline or legacy data is loaded; after that they are maintained on the Stammdaten page "Kontexte" ("Adresse der Projektseite", "Fragt nach den Heimatgemeinden", "Fortbildung: zählt als Lehrkräfte"). |
 | `[workload]` | The estimate of working hours on the Team page and in Mein Bereich: lead = course hours × `lead_factor` + `preparation_factor` × course hours + `lead_overhead_hours` + travel; support = course hours × `support_factor` + `support_overhead_hours` + travel. A Format's own fixed hours replace the lead overhead, a place's "Fahrtzeit" is the travel, and each course can override every value. |
-| `[messages]` | The Slack messages `after_course`, `reminder` and `weekly_status` (each off by default) and the team `channel` for the weekly status. |
+| `[messages]` | The Slack messages `after_course`, `reminder`, `weekly_status` and `confirm_reminder` (each off by default) and the team `channel` for the weekly status. |
 | `[features]` | `instructor_ranking`: sessions per instructor with Slack profile pictures on the analysis page (`metrics sync-instructors`, needs `users:read`; legacy first names are matched to Slack users in `seeds/instructors.csv`). Off by default. |
 | `[map]`, `[map.labels]` | Municipality map: GeoJSON file, title, label for sessions outside the map, shorter labels. |
 | `[slack]`, `[slack.columns]`, `[slack.stages]`, `[slack.project_list]` | Only for importing from the Slack Lists. |
