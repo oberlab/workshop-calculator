@@ -814,6 +814,19 @@ def _push_planned(
     by: str,
     current: tuple[Event, str | None] | None = None,
 ) -> str | None:
+    """`_push_main_blocker`, then the blockers of the alternative dates (`sync_alternatives`)."""
+    note = _push_main_blocker(session, calendar, t, base, by, current)
+    return " ".join(x for x in (note, sync_alternatives(session, calendar, t, base, by)) if x) or None
+
+
+def _push_main_blocker(
+    session: Session,
+    calendar: CalDavCalendar,
+    t: Appointment,
+    base: str,
+    by: str,
+    current: tuple[Event, str | None] | None = None,
+) -> str | None:
     """A Geplant Termin: without an event it gets its blocker (`block`); a blocker is kept up to
     date (created again if it went missing); an event with attendees is cancelled when the Termin
     went back to Geplant (`withdraw`, marked outdated by `workflow.back_to_planned`) and otherwise
@@ -846,6 +859,112 @@ def _push_planned(
 
 
 BLOCKED_NOTE = "Als „Geplant“ im Kalender eingetragen (ohne Einladungen)."
+
+# --- Blockers of the alternative dates (WM-136, Alex 2026-12-01) ----------------------------------
+# Each alternative date of a Geplant Termin gets its own blocker at the Termin's times, under a UID
+# derived from the Termin's (no column of its own): "<uid>-alternativ-YYYYMMDD". Saves create and
+# update them; the check cancels the ones no longer wanted (alternative removed, Termin confirmed,
+# cancelled), since only its listing shows which exist. Never deleted, nobody invited.
+
+ALT_INFIX = "-alternativ-"
+ALT_PREFIX = "Geplant (Alternativdatum): "
+
+
+def alt_uid(uid: str, day: dt.date) -> str:
+    return f"{uid}{ALT_INFIX}{day:%Y%m%d}"
+
+
+def _alt_event(t: Appointment, base: str, day: dt.date, uid: str, previous: Event | None) -> Event | None:
+    main = expected_event(t, base, None, previous=None, uid=uid, blocker=True)
+    if main is None:
+        return None
+    event = replace(
+        main,
+        summary=ALT_PREFIX + main.summary.removeprefix(BLOCKER_PREFIX),
+        start=dt.datetime.combine(day, t.start_time),
+        end=dt.datetime.combine(day, t.end_time),
+        description="\n".join(
+            [f"Alternativdatum zu {t.date:%d.%m.%Y}; noch nicht entschieden.", *main.description.splitlines()]
+        ),
+    )
+    if previous is not None:
+        event.sequence = previous.sequence + (1 if changes(event, previous) else 0)
+    return event
+
+
+def _wanted_alternatives(t: Appointment, today: dt.date | None) -> dict[str, dt.date]:
+    if not (t.calendar_uid and wants_blocker(t)):
+        return {}
+    return {
+        alt_uid(t.calendar_uid, a.date): a.date
+        for a in t.alternatives
+        if a.date != t.date and (today is None or a.date >= today)
+    }
+
+
+def sync_alternatives(
+    session: Session,
+    calendar: CalDavCalendar,
+    t: Appointment,
+    base: str,
+    by: str,
+    listed: dict[str, Event] | None = None,
+    today: dt.date | None = None,
+) -> str | None:
+    """Create or update the blockers of the Termin's alternative dates. With `listed` (the check's
+    listing) also cancel the ones of this Termin no longer wanted. Returns what happened."""
+    if not t.calendar_uid:
+        return None
+    wanted = _wanted_alternatives(t, today)
+    entered = updated = cancelled = 0
+    for uid, day in wanted.items():
+        current = calendar.get(uid)  # not from `listed`: a push of this run may have just written it
+        actual, etag = current if current else (None, None)
+        expected = _alt_event(t, base, day, uid, actual)
+        if actual is None:
+            calendar.put(expected, create=True)
+            _log(
+                session,
+                t,
+                by,
+                f"Alternativdatum {day:%d.%m.%Y} als „Geplant“ in den Kalender eingetragen",
+                uid,
+            )
+            entered += 1
+        elif changes(expected, actual):
+            calendar.put(expected, etag=etag)
+            _log(session, t, by, f"Alternativdatum {day:%d.%m.%Y} im Kalender aktualisiert", uid)
+            updated += 1
+    if listed is not None:
+        prefix = f"{t.calendar_uid}{ALT_INFIX}"
+        for uid, event in listed.items():
+            if uid.startswith(prefix) and uid not in wanted and event.status != "CANCELLED":
+                found = calendar.get(uid)
+                if found is None:
+                    continue
+                actual, etag = found
+                calendar.put(replace(actual, status="CANCELLED", sequence=actual.sequence + 1), etag=etag)
+                _log(session, t, by, f"Alternativdatum {actual.start:%d.%m.%Y} im Kalender abgesagt", uid)
+                cancelled += 1
+    parts = []
+    if entered:
+        parts.append(f"{entered} Alternativdaten als „Geplant“ im Kalender eingetragen.")
+    if updated:
+        parts.append(f"{updated} Alternativdaten im Kalender aktualisiert.")
+    if cancelled:
+        parts.append(f"{cancelled} Alternativdaten im Kalender abgesagt.")
+    return " ".join(parts) or None
+
+
+def _cancel_alternatives(calendar: CalDavCalendar, t: Appointment) -> int:
+    """Cancel the blockers of the Termin's alternative dates (before it is deleted)."""
+    n = 0
+    for a in t.alternatives if t.calendar_uid else []:
+        found = calendar.get(alt_uid(t.calendar_uid, a.date))
+        if found and found[0].status != "CANCELLED":
+            calendar.put(replace(found[0], status="CANCELLED", sequence=found[0].sequence + 1), etag=found[1])
+            n += 1
+    return n
 
 
 def block(
@@ -886,6 +1005,8 @@ def cancel_event(
     """Before a Geplant Termin is deleted: its event (blocker or not) is cancelled (attendees are
     told), not deleted; so is its public one."""
     public = _public(session, t, by)
+    if _cancel_alternatives(calendar, t):
+        _log(session, t, by, "Alternativdaten im Kalender abgesagt (Termin gelöscht)", t.calendar_uid)
     if not _cancel(calendar, t, "Termin gelöscht."):
         return public
     _log(session, t, by, "im Kalender abgesagt (Termin gelöscht)", t.calendar_uid)
@@ -1065,12 +1186,20 @@ def check(session: Session, calendar: CalDavCalendar, today: dt.date, base: str 
             result.pushed.append(f"Termin {t.id}: {note}")
 
     _check_public(session, [t for t in termine if t.id not in pushed_ids], today, result)
+    for t in termine:
+        try:
+            note = sync_alternatives(session, calendar, t, base, AUTOMATIC, listed=events, today=today)
+        except CalendarError as error:
+            result.failed.append(f"Termin {t.id} (Alternativdaten): {error}")
+            continue
+        if note:
+            result.pushed.append(f"Termin {t.id}: {note}")
     _enter_new(session, calendar, today, base, result)
 
     seen = {
         uid: e
         for uid, e in events.items()
-        if uid not in linked and e.start.date() >= today and e.status != "CANCELLED"
+        if uid.split(ALT_INFIX)[0] not in linked and e.start.date() >= today and e.status != "CANCELLED"
     }
     for orphan in session.scalars(select(CalendarOrphan)):
         if orphan.uid not in seen and orphan.ignored_by is None:
@@ -1112,6 +1241,8 @@ def _enter_new(
         try:
             if t.stage == GEPLANT:
                 note = block(session, calendar, t, base, AUTOMATIC, today)
+                alternatives = sync_alternatives(session, calendar, t, base, AUTOMATIC, today=today)
+                note = " ".join(x for x in (note, alternatives) if x) or None
             elif auto_entry(session, t):
                 note = enter(session, calendar, t, base, AUTOMATIC)
             else:

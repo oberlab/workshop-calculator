@@ -774,3 +774,61 @@ def test_a_new_course_and_added_termine_get_their_blockers_at_once(world, fake, 
     db.expire_all()
     added = db.scalars(sa.select(Appointment).where(Appointment.date == later)).one()
     assert fake.event(added.calendar_uid).status == "TENTATIVE" and _outbox(fake) == []
+
+
+def test_alternative_dates_get_blockers_until_one_date_is_chosen(world, fake, monkeypatch):
+    """WM-136 (Alex, 2026-12-01): each alternative date of a Geplant Termin stands in the calendar
+    too, at the Termin's times and without invitations; once a date is chosen the others are
+    cancelled by the check (never deleted). They never show up as events without a Termin."""
+    from tests.test_lists import _team
+
+    monkeypatch.setattr("metrics.web.planning.today", lambda: TODAY)
+    db = world.db
+    calendar = caldav.get_calendar()
+    db.commit()
+    client = _team(monkeypatch)
+    first, second = NEXT_WEEK + dt.timedelta(days=1), NEXT_WEEK + dt.timedelta(days=2)
+    data = {k: v[0] for k, v in world.basics().items()} | {
+        "alt_date": [first.isoformat(), second.isoformat()]
+    }
+    response = client.post("/planung/neu", data=data, follow_redirects=False)
+    assert "2 Alternativdaten als „Geplant“ im Kalender eingetragen." in unquote(response.headers["location"])
+    t = db.scalars(sa.select(Appointment)).one()
+    uids = [caldav.alt_uid(t.calendar_uid, d) for d in (first, second)]
+    for uid, day in zip(uids, (first, second), strict=True):
+        event = fake.event(uid)
+        assert event.summary.startswith(caldav.ALT_PREFIX) and event.status == "TENTATIVE"
+        assert (event.start, event.attendees) == (dt.datetime.combine(day, dt.time(9)), [])
+    # A new time moves them along.
+    response = _post(client, t, **(data | {"start_time": "10:00"}))
+    assert "2 Alternativdaten im Kalender aktualisiert." in response
+    assert fake.event(uids[0]).start.hour == 10
+    # Not "Kalender ohne Termin".
+    db.expire_all()
+    result = caldav.check(db, calendar, TODAY)
+    assert result.orphans == 0 and result.pushed == []
+
+    # The second alternative is chosen: the check cancels both alternative blockers (the main one
+    # moved to that day) and invites nobody until then.
+    db.expire_all()
+    t = db.get(Appointment, t.id)
+    workflow.confirm(db, t, second, "Kim")
+    caldav.push(db, calendar, t, "", "Kim", defer=True)
+    result = caldav.check(db, calendar, TODAY)
+    assert {fake.event(uid).status for uid in uids} == {"CANCELLED"}
+    assert any("2 Alternativdaten im Kalender abgesagt." in line for line in result.pushed)
+    assert fake.event(t.calendar_uid).start.date() == second and fake.deletes == 0
+    assert _outbox(fake) == [("REQUEST", "kim@example.org", "Einladung")]
+
+
+def test_deleting_a_geplant_termin_cancels_its_alternative_blockers(world, fake):
+    db = world.db
+    calendar = caldav.get_calendar()
+    later = NEXT_WEEK + dt.timedelta(days=3)
+    t = workflow.create(db, world.basics(alt_date=later.isoformat()), "Kim")
+    caldav.push(db, calendar, t, "", "Kim")
+    uid = caldav.alt_uid(t.calendar_uid, later)
+    assert fake.event(uid).status == "TENTATIVE"
+    caldav.cancel_event(db, calendar, t, "", "Kim")
+    assert fake.event(uid).status == "CANCELLED" and fake.event(t.calendar_uid).status == "CANCELLED"
+    assert fake.deletes == 0
