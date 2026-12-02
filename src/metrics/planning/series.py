@@ -12,6 +12,8 @@ alle folgenden", and the bulk actions "Alle bestätigen" and "Restliche absagen"
 - "Dieser und alle folgenden" applies the changed date (as a shift by the same number of days),
   times, team and equipment of a Termin to the later Termine that are still in planning (Geplant, Bestätigt);
   every changed Termin gets its own Verlauf rows.
+- "Neue Gruppe ab diesem Termin" (WM-176, `split`): the Termin and all later ones become a new
+  course with the same values, so their numbers start at 1 again and the participants count anew.
 - Bulk actions go through the single-Termin steps of `metrics.planning.workflow`, so the rules are
   the same; Termine that cannot take the step are skipped and named.
 
@@ -25,7 +27,16 @@ from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
 
 from metrics import courses, equipment, hints, lists
-from metrics.db import ABGESAGT, BESTAETIGT, GEPLANT, Appointment, Course, Person
+from metrics.db import (
+    ABGESAGT,
+    ABGESCHLOSSEN,
+    BESTAETIGT,
+    DURCHGEFUEHRT,
+    GEPLANT,
+    Appointment,
+    Course,
+    Person,
+)
 from metrics.instance import clean_name
 from metrics.planning import workflow
 from metrics.planning.workflow import EQUIPMENT, TEAM, TIMES, Form, FormError
@@ -266,3 +277,61 @@ def cancel_remaining(
         else:
             result.skipped.append((t, "geplant: wird gelöscht, nicht abgesagt"))
     return result
+
+
+# --- Neue Gruppe ab diesem Termin (WM-176) -------------------------------------------------------
+
+SPLIT_STAGES = (GEPLANT, BESTAETIGT, DURCHGEFUEHRT)
+SPLIT_REASON = "neue Gruppe"
+
+
+def split_part(t: Appointment) -> list[Appointment]:
+    """The Termine a split at `t` moves: `t` and every Termin after it in date order (`in_order`),
+    Abgesagt ones included."""
+    ordered = courses.in_order(t.course.appointments)
+    return ordered[ordered.index(t) :] if t in ordered else []
+
+
+def split_refusal(t: Appointment) -> str | None:
+    """Why the course cannot be split at `t` (German, for the page), or None if it can.
+
+    Only app Termine in Geplant, Bestätigt or Durchgeführt; not the course's first Termin that takes
+    place (that would only rename the course); not for continuous formats (every Termin counts
+    anyway); no later Termin Abgeschlossen (counted: a change goes through a Korrektur) or imported
+    (imported series are merged, WM-177)."""
+    if t.source != "app":
+        return "Übernommene Termine können nicht in eine neue Gruppe verschoben werden."
+    if t.stage not in SPLIT_STAGES:
+        return "Eine neue Gruppe beginnt nur an einem geplanten, bestätigten oder durchgeführten Termin."
+    if t.format is not None and t.format.continuous:
+        return "Bei fortlaufenden Formaten zählt jeder Termin; eine neue Gruppe ist nicht nötig."
+    held = [a for a in courses.in_order(t.course.appointments) if a.stage != ABGESAGT]
+    if not held or held[0] is t:
+        return "Der erste Termin des Kurses kann keine neue Gruppe beginnen."
+    part = split_part(t)
+    if any(a.stage == ABGESCHLOSSEN for a in part):
+        return (
+            "Ein folgender Termin ist schon abgeschlossen (gezählt); "
+            "Änderungen an ihm gehen über eine Korrektur."
+        )
+    if any(a.source != "app" for a in part):
+        return (
+            "Ein folgender Termin ist übernommen: übernommene Reihen werden zusammengeführt, nicht geteilt."
+        )
+    return None
+
+
+def split(session: Session, t: Appointment, by: str, created_by: Person | None = None) -> Course:
+    """ "Neue Gruppe ab diesem Termin": a new course with every value of the course (`copy_course`;
+    Klasse/Alter is edited there afterwards), and `t` with all later Termine moved into it
+    (`courses.move_termine`), so `t` becomes number 1 and its participants count. Nothing is
+    deleted. Raises `FormError` when `split_refusal` names a reason."""
+    if refusal := split_refusal(t):
+        raise FormError(refusal)
+    old = t.course
+    part = split_part(t)
+    new = courses.copy_course(
+        session, old, by=by, reason=f"{SPLIT_REASON} aus Kurs {old.id}", created_by=created_by
+    )
+    courses.move_termine(session, part, new, by, SPLIT_REASON)
+    return new

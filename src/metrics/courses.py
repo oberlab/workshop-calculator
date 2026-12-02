@@ -1,7 +1,9 @@
 """Courses and Termine on the new model: the few steps WM-101 needs (WM-110 builds planning on them).
 
 `create_course` and `add_appointment` write a course and its Termine with a Verlauf row each;
-`renumber` computes the Terminnummer of a course's Termine (WM-111); `finally_confirm` moves a held
+`renumber` computes the Terminnummer of a course's Termine (WM-111); `move_termine` moves Termine to
+another course (WM-176 split, WM-177 merge) and `copy_course` makes the new course of a split;
+`finally_confirm` moves a held
 Termin to Abgeschlossen (what the charts count), but only once all its list entries are confirmed
 (`lists.pending_entries`) and no blocking hint is open (`hints.open_blocking`). Both refresh the
 stored hints of the Termin (`hints.refresh`).
@@ -179,6 +181,99 @@ def add_appointment(
     renumber(session, course, by)
     hints.refresh(session, [t.id for t in course.appointments])
     return appointment
+
+
+# --- Moving Termine between courses (WM-176, WM-177) ----------------------------------------------
+
+# Course columns a copy leaves out: the row's own identity and who made it (WM-138).
+NOT_COPIED = ("id", "created_at", "created_by_id")
+COURSE_FIELD = "course_id"  # the Verlauf field of a moved Termin ("Kurs")
+
+
+def copy_course(
+    session: Session, course: Course, *, by: str, reason: str, created_by: Person | None = None
+) -> Course:
+    """A new course with every value of `course` (Format, Kontext, Ort, Klasse/Alter, Zielgruppe,
+    Notiz, Kontakt, the workload values, and any column added later), but no Termine. `created_by`
+    is the person of the acting login (WM-138). The Verlauf row "Kurs angelegt" carries `reason`."""
+    values = {c.key: getattr(course, c.key) for c in Course.__table__.columns if c.key not in NOT_COPIED}
+    copy = Course(**values, created_by_id=created_by.id if created_by is not None else None)
+    session.add(copy)
+    session.flush()
+    _log(session, "courses", copy.id, None, None, None, by, f"Kurs angelegt: {reason}")
+    return copy
+
+
+def termine_count(n: int) -> str:
+    """How many Termine, in German ("1 Termin", "3 Termine")."""
+    return "1 Termin" if n == 1 else f"{n} Termine"
+
+
+def move_termine(
+    session: Session, termine: list[Appointment], target: Course, by: str, reason: str
+) -> list[Course]:
+    """Move `termine` into the course `target`; returns the courses they came from.
+
+    The contract (shared by the split, WM-176, and the merge, WM-177):
+
+    - The Termine may come from one or several courses, and `target` may be new or already have
+      Termine. A Termin already in `target` is left out. Nothing is deleted, also not a course that
+      is left without Termine (the caller decides about that, with its own Verlauf row).
+    - A Termin's own values (date, times, team, participants, calendar event, stage) stay as they
+      are. Its course values (Format, Kontext, Ort, Klasse/Alter) are the target's from now on,
+      unless it keeps its own (`frozen_at`, WM-135); a caller that must keep the values of a moved
+      Termin calls `keep` before.
+    - Both courses are renumbered (`renumber`, which logs every changed number) and the hints of all
+      Termine of both courses are refreshed.
+    - Verlauf: on each moved Termin the field "Kurs" (old course ID -> target ID, with `reason`); on
+      each source course "N Termine ab <Datum> in Kurs <target> verschoben: <reason>"; on the target
+      "N Termine aus Kurs <source> übernommen: <reason>".
+
+    The calendar needs nothing: an event names the course only in its link line, which is never
+    compared, and the course page sends an old link on to the Termin's current course.
+    """
+    moving = [t for t in in_order(termine) if t.course_id != target.id]
+    if not moving:
+        return []
+    session.flush()
+    by_source: dict[int, list[Appointment]] = {}
+    for t in moving:
+        by_source.setdefault(t.course_id, []).append(t)
+    sources = [session.get(Course, course_id) for course_id in by_source]
+    for t in moving:
+        _log(session, "appointments", t.id, COURSE_FIELD, t.course_id, target.id, by, reason)
+        t.course = target
+    for source in sources:
+        moved = by_source[source.id]
+        first = next((t.date for t in moved if t.date), None)
+        since = f" ab {first:%d.%m.%Y}" if first else ""
+        _log(
+            session,
+            "courses",
+            source.id,
+            None,
+            None,
+            reason,
+            by,
+            f"{termine_count(len(moved))}{since} in Kurs {target.id} verschoben",
+        )
+        _log(
+            session,
+            "courses",
+            target.id,
+            None,
+            None,
+            reason,
+            by,
+            f"{termine_count(len(moved))} aus Kurs {source.id} übernommen",
+        )
+    session.flush()
+    ids: list[int] = []
+    for course in (*sources, target):
+        renumber(session, course, by)
+        ids += [t.id for t in course.appointments]
+    hints.refresh(session, ids)
+    return sources
 
 
 # --- Terminnummer (WM-111) -------------------------------------------------------------------------

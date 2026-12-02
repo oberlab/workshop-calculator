@@ -858,9 +858,11 @@ table.mun input[type="number"] { width: 80px; }
 .action { display: grid; gap: 6px; margin: 0 0 10px; }
 .action .btn { justify-self: start; }
 .cancelled { color: var(--critical-ink); font-weight: 700; }
-details.danger { margin-top: 6px; font-size: 0.9rem; }
+details.danger, details.step { margin-top: 6px; font-size: 0.9rem; }
 details.danger summary { cursor: pointer; color: var(--critical-ink); }
-details.danger form { display: grid; gap: 8px; margin-top: 8px; }
+details.step summary { cursor: pointer; color: var(--link); }
+details.danger form, details.step form { display: grid; gap: 8px; margin-top: 8px; }
+details.step .btn { justify-self: start; }
 .problems { margin: 0; padding-left: 18px; font-size: 0.88rem; color: var(--critical-ink); }
 .problems.warn { color: var(--warning-ink); }
 .flag-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 0.9rem; }

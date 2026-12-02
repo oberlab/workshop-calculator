@@ -139,6 +139,7 @@ LABELS = {
     "calendar_uid": "Kalender",
     "status": "Status",
     courses.KEPT_FIELD: "Angaben des Termins",
+    courses.COURSE_FIELD: "Kurs",
     **{name: f"Arbeitszeit: {label}" for name, label, _ in WORKLOAD_FIELDS},
 }
 PARTICIPANT_FIELDS = (

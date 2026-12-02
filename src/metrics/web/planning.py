@@ -11,7 +11,9 @@
   stage bar with the next action, the course form, the Termine, "Was fehlt noch", hints, calendar
   and Verlauf. `POST` saves the form (`umfang=folgende`: date, times, team and equipment for the
   following Termine too) and then, if `dann` names one, takes the next step (confirm, done, final);
-  `POST .../aktion` the other actions (back, cancel, delete, billed, calendar).
+  `POST .../aktion` the other actions (back, cancel, delete, billed, calendar, and `split`: "Neue
+  Gruppe ab diesem Termin", WM-176). A `termin` of another course (a Termin moved by a split, e.g. a
+  calendar link) redirects to its current course.
 - `POST /planung/{course_id}/termine`: "Termine hinzufügen" (weekly, every two weeks, or dates).
 - `POST /planung/{course_id}/alle`: bulk actions over the course's Termine (`action`: `confirm`,
   `calendar`, `cancel`); the calendar gets one update per changed Termin.
@@ -454,6 +456,8 @@ def course_context(
             (a.number for a in termine if a.number is not None and a.stage != ABGESAGT), default=0
         ),
         "later": later,
+        # "Neue Gruppe ab diesem Termin" (WM-176): offered only where it is allowed.
+        "split": series.split_part(t) if t.id and series.split_refusal(t) is None else [],
         "series": {
             "rhythms": [(key, text) for key, (text, _) in series.RHYTHMS.items()],
             "max": series.MAX_TERMINE,
@@ -675,9 +679,16 @@ def show_appointment(appointment_id: int):
 
 @router.get("/planung/{course_id:int}", response_class=HTMLResponse)
 def show_course(course_id: int, request: Request):
+    wanted = _int(request.query_params.get("termin"))
     with get_sessionmaker()() as session:
+        # A Termin moved to another course (WM-176): old links (calendar events) lead on to it.
+        moved = session.get(Appointment, wanted) if wanted is not None else None
+        if moved is not None and moved.course_id != course_id:
+            query = urlencode({k: v for k, v in request.query_params.items() if k != "termin"})
+            target = f"/planung/{moved.course_id}?termin={moved.id}" + (f"&{query}" if query else "")
+            return RedirectResponse(target, status_code=303)
         course = _get_course(session, course_id)
-        t = _selected(course, _int(request.query_params.get("termin")))
+        t = _selected(course, wanted)
         return _course_page(request, session, course, t)
 
 
@@ -790,6 +801,13 @@ async def course_action(course_id: int, request: Request):
             elif action == "workload":  # the "Arbeitszeit" panel of an Abgeschlossen Termin
                 workflow.save(session, t, form, by, only={workflow.WORKLOAD})
                 message = "Gespeichert."
+            elif action == "split":  # "Neue Gruppe ab diesem Termin" (WM-176)
+                new = series.split(session, t, by, _me(session, request))
+                moved = courses.termine_count(len(new.appointments))
+                message = (
+                    f"Neue Gruppe angelegt: {moved} aus Kurs {course_id}, Terminnummern ab 1. "
+                    "Klasse/Alter hier anpassen."
+                )
             else:
                 raise HTTPException(400, "Unbekannte Aktion")
         except FormError as error:

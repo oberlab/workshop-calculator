@@ -504,6 +504,16 @@
       {% else %}
         <p class="help">Abgesagt{% if t.cancel_reason %}: {{ t.cancel_reason }}{% endif %}.</p>
       {% endif %}
+      {% if split %}
+      <details class="step">
+        <summary>Neue Gruppe ab diesem Termin …</summary>
+        <form method="post" action="/planung/{{ course.id }}/aktion"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="action" value="split"><input type="hidden" name="termin" value="{{ t.id }}">
+          <p class="help">{% if split|length == 1 %}Dieser Termin wird ein eigener Kurs{% else %}Dieser und alle folgenden Termine ({{ split|length }}) werden ein eigener Kurs{% endif %} mit denselben Angaben. Die Terminnummern beginnen dort wieder bei 1, die Teilnehmenden zählen neu. Klasse/Alter danach im neuen Kurs anpassen.</p>
+          {{ ui.button("Neue Gruppe anlegen", type="submit", kind="secondary") }}
+        </form>
+      </details>
+      {% endif %}
     </section>
 
     {% if hint_rows %}
