@@ -566,7 +566,8 @@ def above_capacity(t: Appointment, facts: Facts):
 @rule("abwesend", KRITISCH, "Person laut Kimai abwesend", stages=PLANNED)
 def person_absent(t: Appointment, facts: Facts):
     """A person of the team is away that day in Kimai. The text never names the kind of absence
-    (every team member sees the hint); a half day says so, and the hint can be accepted."""
+    (every team member sees the hint) but a public holiday (WM-183); a half day says so, and the
+    hint can be accepted."""
     if t.date is None:
         return []
     found = []
@@ -575,7 +576,8 @@ def person_absent(t: Appointment, facts: Facts):
         away = facts.absent.get(person.id, {}).get(t.date)
         if away is not None:
             half = "halbtags " if away.half_day else ""
-            found.append(f"{person.short_name} ist am {t.date:%d.%m.%Y} {half}abwesend (Kimai)")
+            why = absences.HOLIDAY if away.kind == absences.HOLIDAY else "Kimai"
+            found.append(f"{person.short_name} ist am {t.date:%d.%m.%Y} {half}abwesend ({why})")
     return found
 
 

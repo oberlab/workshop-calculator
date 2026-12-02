@@ -2,7 +2,8 @@
 
 The rows come from Kimai (`metrics.kimai`); withdrawn ones (no longer in Kimai) never count.
 Privacy: the kind (Urlaub, Krank, …) is shown only to the person themselves; everyone else, and
-every hint text, says "abwesend".
+every hint text, says "abwesend". A public holiday from Kimai (kind "Feiertag", WM-183) is not
+private: everyone sees "Feiertag" (`public`).
 """
 
 import datetime as dt
@@ -15,6 +16,7 @@ from sqlalchemy.orm import Session
 from metrics.db import Absence
 
 ABSENT = "abwesend"
+HOLIDAY = "Feiertag"  # a public holiday from Kimai (WM-183); Kimai's absence type "holiday" is Urlaub
 
 
 @dataclass(frozen=True)
@@ -42,9 +44,14 @@ def by_person(
     return found
 
 
+def public(away: Away) -> str:
+    """What everyone may see of an absence: "Feiertag" for a public holiday, else "abwesend"."""
+    return HOLIDAY if away.kind == HOLIDAY else ABSENT
+
+
 def label(away: Away, own: bool) -> str:
-    """What the page shows: the kind for the person themselves, "abwesend" for everyone else."""
-    text = away.kind if own else ABSENT
+    """What the page shows: the kind for the person themselves, `public` for everyone else."""
+    text = away.kind if own else public(away)
     return f"{text} (halbtags)" if away.half_day else text
 
 

@@ -8,7 +8,8 @@ preferences" (api-example-user), the Kimai source (`src/API/UserController.php`,
 Kimai's OpenAPI file (`kimai_client_lib`: `AbsenceApi`, `Absence`). `metrics kimai-check` prints what
 the real instance answers, field by field.
 
-Marked per item: [source] read in the sources above; [assumed] a guess to check on `/api/doc`.
+Marked per item: [source] read in the sources above; [assumed] a guess to check on `/api/doc`;
+[checked on Kimai 2.72, …] seen in what the real instance answers.
 """
 
 import datetime as dt
@@ -38,6 +39,9 @@ ABSENCES_CALENDAR = "/absences/calendar"
 VERSION = "/version"
 # [source] GET /api/absences/types: the instance's absence types (key -> translated name).
 ABSENCE_TYPES = "/absences/types"
+# [checked on Kimai 2.72, 2026-12-02] GET /api/public-holidays: a list of every public holiday
+# entered in Kimai. It ignores `begin`/`end`, so the app asks once per run without them (WM-183).
+PUBLIC_HOLIDAYS = "/public-holidays"
 
 
 def day_param(day: dt.date) -> str:
@@ -185,3 +189,62 @@ def key_of(absence: dict, user_id: int, day: dt.date) -> str:
     if absence.get(ABSENCE_ID) is not None:
         return str(absence[ABSENCE_ID])
     return f"{user_id}:{day.isoformat()}:{absence.get(ABSENCE_TYPE) or ''}"
+
+
+# --- Public holidays (WM-183) ---------------------------------------------------------------------
+
+# [checked on Kimai 2.72, 2026-12-02] Fields of a public holiday: id, date (the local date with its
+# offset, e.g. "2026-12-25T00:00:00+0100"), name ("1. Weihnachtsfeiertag"), halfDay (bool) and
+# publicHolidayGroup (null for every holiday of the instance today).
+HOLIDAY_ID = "id"
+HOLIDAY_DATE = "date"
+HOLIDAY_NAME = "name"
+HOLIDAY_HALF_DAY = "halfDay"
+HOLIDAY_GROUP = "publicHolidayGroup"
+# [checked on Kimai 2.72, 2026-12-02] The user preference naming a user's holiday group; it exists
+# on some users with an empty value (no groups are used).
+HOLIDAY_GROUP_PREFERENCE = "public_holiday_group"
+HOLIDAY_KEY = "feiertag:"  # the start of every holiday row's `kimai_key` (`holiday_key`)
+
+
+def holiday_day(holiday: dict) -> dt.date | None:
+    """The day of a public holiday: the local date part of "2026-12-25T00:00:00+0100" (also with
+    "Z", without an offset or as a plain date); None if unreadable."""
+    try:
+        return dt.date.fromisoformat(str(holiday.get(HOLIDAY_DATE) or "")[:10])
+    except ValueError:
+        return None
+
+
+def holiday_half_day(holiday: dict) -> bool:
+    return holiday.get(HOLIDAY_HALF_DAY) is True
+
+
+def holiday_group(holiday: dict) -> str | None:
+    """The ID of the holiday's group as text, or None for a holiday of everyone. [assumed] The group
+    may come as an ID or as an object with `id` (not seen yet: no groups are used)."""
+    group = holiday.get(HOLIDAY_GROUP)
+    if isinstance(group, dict):
+        group = group.get("id")
+    if group is None or isinstance(group, bool):
+        return None
+    text = str(group).strip()
+    return text or None
+
+
+def holiday_applies(holiday: dict, user: dict) -> bool:
+    """Whether a public holiday applies to a Kimai user (`user` with its preferences): a holiday
+    without a group applies to everyone; [assumed] one with a group only to users whose preference
+    `public_holiday_group` is that group's ID."""
+    group = holiday_group(holiday)
+    if group is None:
+        return True
+    return preferences(user).get(HOLIDAY_GROUP_PREFERENCE, "").strip() == group
+
+
+def holiday_key(holiday: dict, user_id: int, day: dt.date) -> str:
+    """The `kimai_key` of a holiday's row for one user: "feiertag:<holiday ID>:<user ID>", which no
+    absence key can match (those are Kimai's absence IDs or "<user>:<date>:<type>"). [assumed]
+    Without an ID the date stands for it."""
+    found = holiday.get(HOLIDAY_ID)
+    return f"{HOLIDAY_KEY}{found if found is not None else day.isoformat()}:{user_id}"

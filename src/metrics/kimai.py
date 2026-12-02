@@ -10,25 +10,33 @@ person it then
   that is no longer in Kimai gets `withdrawn_at` and stops counting (a cancelled vacation); if it
   shows up again the mark goes. Rows outside the window, and rows of people who are no longer
   matched, stay as they are;
+- stores the public holidays of that window the same way (WM-183): one row per holiday and person,
+  kind "Feiertag" (`absences.HOLIDAY`), half day as in Kimai, key `feiertag:<holiday>:<user>`. A
+  holiday without a group applies to everyone; one with a group only to the users whose preference
+  `public_holiday_group` names it (`kimai_map.holiday_applies`). A holiday on a weekend is stored
+  like any other. A holiday removed in Kimai is withdrawn, and comes back, as an absence does;
 - sets `people.weekly_hours` from the working contract when Kimai has one, with a Verlauf row
   (changed by "kimai"); without a contract in Kimai the value entered by hand stays;
 - recomputes the hints of the Termine on changed days and, after changed weekly hours, the
   person's Termine in planning from this week on ("abwesend", "ueber-kapazitaet").
 
 Unmatched Kimai users and unmatched active people are counted in the job message, never named in a
-log. If any request fails the job fails as a whole and changes nothing, so a Kimai outage never
-withdraws absences. Without KIMAI_URL and KIMAI_TOKEN the job only says "Kimai is off".
+log. If any request fails (the public holidays too) the job fails as a whole and changes nothing, so a
+Kimai outage never withdraws absences or holidays. Without KIMAI_URL and KIMAI_TOKEN the job only
+says "Kimai is off".
 
-Requests per run: the user list (it carries the e-mail), one single user per matched person (only
-it has the preferences with the contract) and one absences request per matched person.
+Requests per run: the user list (it carries the e-mail), the public holidays (once: Kimai ignores
+`begin`/`end` there and answers every holiday entered), one single user per matched person (only it
+has the preferences with the contract and the holiday group) and one absences request per matched
+person.
 
 `metrics kimai-check` (`check`) prints to the terminal: the matching with names and e-mails, name
 suggestions for unmatched people (never applied), the preference names over all users with counts
 (never values) against those of the token's own user and its roles, and per Kimai user the status
 and count of the absences request, plus one try each without `user`, with date-only `begin`/`end`
-and of the calendar endpoint (field names only, no dates or names). It sends GET requests only and
-writes nothing. Paths and field names live in `metrics.kimai_map`; the token is never printed or
-logged.
+and of the calendar endpoint (field names only, no dates or names), and one line on the public
+holidays (count, years, groups). It sends GET requests only and writes nothing. Paths and field
+names live in `metrics.kimai_map`; the token is never printed or logged.
 """
 
 import datetime as dt
@@ -45,6 +53,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from metrics import absences as away
 from metrics import hints
 from metrics import kimai_map as km
 from metrics.config import get_settings
@@ -146,6 +155,13 @@ class Client:
             raise KimaiError(f"GET {km.ABSENCES}: expected a list")
         return [a for a in found if isinstance(a, dict)]
 
+    def public_holidays(self) -> list[dict]:
+        """Every public holiday entered in Kimai (it ignores `begin`/`end`, WM-183)."""
+        found = self.get(km.PUBLIC_HOLIDAYS)
+        if not isinstance(found, list):
+            raise KimaiError(f"GET {km.PUBLIC_HOLIDAYS}: expected a list")
+        return [h for h in found if isinstance(h, dict)]
+
 
 def client() -> Client | None:
     """The client from KIMAI_URL and KIMAI_TOKEN, or None when Kimai is off."""
@@ -216,14 +232,29 @@ def match(people: Iterable[Person], users: Iterable[dict]) -> Matching:
 
 
 @dataclass
-class Result:
-    matching: Matching
+class Counts:
+    """Rows of one run: new, changed, withdrawn and back (absences and public holidays apart)."""
+
     new: int = 0
     changed: int = 0
     withdrawn: int = 0
     back: int = 0
+
+    def __str__(self) -> str:
+        return f"{self.new} new, {self.changed} changed, {self.withdrawn} withdrawn, {self.back} back"
+
+
+@dataclass
+class Result:
+    matching: Matching
+    absences: Counts = field(default_factory=Counts)
+    holidays: Counts = field(default_factory=Counts)  # rows (holiday × person), WM-183
+    holidays_in_window: int = 0  # public holidays in Kimai within the window
     hours_changed: int = 0
     rechecked: int = 0
+
+    def counts(self, key: str) -> Counts:
+        return self.holidays if key.startswith(km.HOLIDAY_KEY) else self.absences
 
     def summary(self) -> str:
         m = self.matching
@@ -231,8 +262,8 @@ class Result:
             f"{len(m.pairs)} people matched ({m.count(MANUAL)} by hand, {m.count(EMAIL)} by e-mail), "
             f"{len(m.users_without)} Kimai users and {len(m.people_without)} active people without a match"
             + (f", {len(m.unknown_ids)} assigned Kimai IDs unknown" if m.unknown_ids else "")
-            + f"; absences: {self.new} new, {self.changed} changed, {self.withdrawn} withdrawn, "
-            f"{self.back} back; weekly hours changed for {self.hours_changed}; "
+            + f"; absences: {self.absences}; public holidays: {self.holidays_in_window} in the window, "
+            f"days {self.holidays}; weekly hours changed for {self.hours_changed}; "
             f"hints of {self.rechecked} Termine recomputed"
         )
 
@@ -242,14 +273,23 @@ def sync(session: Session, kimai: Client, today: dt.date, now: dt.datetime) -> R
     matching = match(candidates(session), kimai.users())
     result = Result(matching)
     begin, end = today - PAST, today + AHEAD
+    holidays = [(h, d) for h in kimai.public_holidays() if (d := km.holiday_day(h)) and begin <= d <= end]
+    result.holidays_in_window = len(holidays)
+    # Every matched user with the preferences (contract, holiday group): one request each.
+    full = {user[km.USER_ID]: kimai.with_preferences(user) for _, user, _ in matching.pairs}
     fetched: dict[tuple[str, dt.date], tuple[Person, str, bool]] = {}
     for person, user, _ in matching.pairs:
-        for absence in kimai.absences(user[km.USER_ID], begin, end):
+        user_id = user[km.USER_ID]
+        for absence in kimai.absences(user_id, begin, end):
             day = km.day_of(absence)
             if day is None or not begin <= day <= end or not km.counts(absence):
                 continue
-            key = km.key_of(absence, user[km.USER_ID], day)
+            key = km.key_of(absence, user_id, day)
             fetched[(key, day)] = (person, km.kind_of(absence), km.half_day(absence))
+        for holiday, day in holidays:
+            if km.holiday_applies(holiday, full[user_id]):
+                key = km.holiday_key(holiday, user_id, day)
+                fetched[(key, day)] = (person, away.HOLIDAY, km.holiday_half_day(holiday))
 
     touched: set[dt.date] = set()
     matched_ids = {p.id for p, _, _ in matching.pairs}
@@ -274,27 +314,27 @@ def sync(session: Session, kimai: Client, today: dt.date, now: dt.datetime) -> R
                     last_seen_at=now,
                 )
             )
-            result.new += 1
+            result.counts(key).new += 1
             touched.add(day)
             continue
         row.last_seen_at = now
         if row.withdrawn_at is not None:
             row.withdrawn_at = None
-            result.back += 1
+            result.counts(key).back += 1
             touched.add(day)
         if (row.person_id, row.kind, row.half_day) != (person.id, kind, half):
             row.person_id, row.kind, row.half_day = person.id, kind, half
-            result.changed += 1
+            result.counts(key).changed += 1
             touched.add(day)
     for (key, day), row in existing.items():
         if (key, day) not in fetched and row.withdrawn_at is None and row.person_id in matched_ids:
             row.withdrawn_at = now
-            result.withdrawn += 1
+            result.counts(key).withdrawn += 1
             touched.add(day)
 
     hours_people = set()
     for person, user, _ in matching.pairs:
-        hours = km.weekly_hours(kimai.with_preferences(user))
+        hours = km.weekly_hours(full[user[km.USER_ID]])
         if hours is None or (person.weekly_hours is not None and Decimal(person.weekly_hours) == hours):
             continue
         session.add(
@@ -444,7 +484,28 @@ def check(session: Session, kimai: Client, today: dt.date) -> list[str]:
     lines += _preference_lines(kimai, users)
     lines.append("")
     lines += _absence_lines(kimai, users, today)
+    lines.append(_holiday_line(kimai, users))
     return lines
+
+
+def _holiday_line(kimai: Client, users: list[dict]) -> str:
+    """The public holidays (WM-183): how many, which years, whether groups are used."""
+    status, body = kimai.try_get(km.PUBLIC_HOLIDAYS)
+    if status != 200 or not isinstance(body, list):
+        return f"GET {km.PUBLIC_HOLIDAYS}: HTTP {status}" + ("" if status != 200 else ", keine Liste")
+    found = [h for h in body if isinstance(h, dict)]
+    years = sorted({d.year for h in found if (d := km.holiday_day(h))})
+    groups = sorted({g for h in found if (g := km.holiday_group(h))})
+    in_group = sum(1 for u in users if km.preferences(u).get(km.HOLIDAY_GROUP_PREFERENCE, "").strip())
+    used = (
+        f"Gruppen: {', '.join(groups)} (Nutzer mit einer Gruppe: {in_group})"
+        if groups
+        else "keine Gruppen, gelten für alle"
+    )
+    return (
+        f"GET {km.PUBLIC_HOLIDAYS}: {len(found)} Feiertage, Jahre: "
+        f"{', '.join(map(str, years)) or 'keine'}; {used}"
+    )
 
 
 def _preference_lines(kimai: Client, users: list[dict]) -> list[str]:

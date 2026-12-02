@@ -318,7 +318,8 @@ class Absence(Base):
     One row per Kimai absence and day. An absence that is no longer in Kimai is not deleted: the
     Kimai job sets `withdrawn_at`, and only rows without it count; if it comes back, the mark goes.
     `kind` is the German kind (Urlaub, Krank, …); only the person themselves sees it, everyone else
-    sees "abwesend" (`metrics.absences.label`). Kimai's comment or reason is never stored.
+    sees "abwesend" (`metrics.absences.label`). Kimai's comment or reason is never stored. A public
+    holiday is a row per person too (kind "Feiertag", key "feiertag:…", WM-183), seen by everyone.
     """
 
     __tablename__ = "absences"
