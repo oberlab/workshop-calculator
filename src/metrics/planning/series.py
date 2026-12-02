@@ -14,6 +14,9 @@ alle folgenden", and the bulk actions "Alle bestätigen" and "Restliche absagen"
   every changed Termin gets its own Verlauf rows.
 - "Neue Gruppe ab diesem Termin" (WM-176, `split`): the Termin and all later ones become a new
   course with the same values, so their numbers start at 1 again and the participants count anew.
+- "Mit anderen Kursen zusammenführen" (WM-177, admins, `merge_into`): the Termine of other courses
+  move into this one (series the Slack transfer split into one course per Termin); the emptied
+  courses are deleted. `merge_candidates` lists the courses a person may pick.
 - Bulk actions go through the single-Termin steps of `metrics.planning.workflow`, so the rules are
   the same; Termine that cannot take the step are skipped and named.
 
@@ -24,9 +27,10 @@ Termin and action (`metrics.planning.caldav`).
 import datetime as dt
 from dataclasses import dataclass, field
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from metrics import courses, equipment, hints, lists
+from metrics import contacts, courses, equipment, hints, lists
 from metrics.db import (
     ABGESAGT,
     ABGESCHLOSSEN,
@@ -35,8 +39,11 @@ from metrics.db import (
     GEPLANT,
     Appointment,
     Course,
+    HistoryEntry,
     Person,
 )
+from metrics.ingest.baseline import SOURCE_BASELINE
+from metrics.ingest.legacy import SOURCE_HARMONISED, SOURCE_SLACK_EXPORT
 from metrics.instance import clean_name
 from metrics.planning import workflow
 from metrics.planning.workflow import EQUIPMENT, TEAM, TIMES, Form, FormError
@@ -335,3 +342,160 @@ def split(session: Session, t: Appointment, by: str, created_by: Person | None =
     )
     courses.move_termine(session, part, new, by, SPLIT_REASON)
     return new
+
+
+# --- Mit anderen Kursen zusammenführen (WM-177) ----------------------------------------------------
+
+# Termine of the historical baseline and the legacy import: their courses are never merged (their
+# numbers are recorded and counting is per Termin, so a split series there needs nothing).
+LEGACY_SOURCES = (SOURCE_BASELINE, SOURCE_HARMONISED, SOURCE_SLACK_EXPORT)
+MERGE_WEEKS = 8  # candidates have a Termin at most this many weeks before or after one of the course's
+MERGE_REASON = "zusammengeführt"
+MERGED_FIELD = "merged_into"  # the Verlauf field of a merged (deleted) course: the target's ID
+MERGED_TEXT = "Kurs gelöscht: zusammengeführt in Kurs {target}"
+# The course values that must be the same: other formats are other courses; another Kontext or Ort
+# means another series (a value written differently is merged in Stammdaten first).
+MERGE_SAME = (
+    ("format_id", "ein anderes Format"),
+    ("context_id", "einen anderen Kontext"),
+    ("place_id", "einen anderen Ort"),
+)
+
+
+def only_legacy(course: Course) -> bool:
+    """Whether the course has no Termine besides baseline and legacy ones (or none at all)."""
+    return all(t.source in LEGACY_SOURCES for t in course.appointments)
+
+
+def merge_refusal(sources: list[Course], target: Course) -> str | None:
+    """Why `sources` cannot be merged into `target` (German, for the page), or None if they can.
+
+    Refused: no source, the target itself as a source, courses with only baseline/legacy Termine, and
+    a Termin whose effective Format, Kontext or Ort (kept values included, WM-135) is not the
+    target's."""
+    if not sources:
+        return "Bitte mindestens einen Kurs zum Zusammenführen auswählen."
+    if any(s.id == target.id for s in sources):
+        return "Ein Kurs kann nicht mit sich selbst zusammengeführt werden."
+    for course in (target, *sources):
+        if only_legacy(course):
+            return (
+                f"Kurs {course.id} hat nur Termine aus den früheren Daten; "
+                "diese Kurse werden nicht zusammengeführt."
+            )
+    for source in sources:
+        for t in source.appointments:
+            for name, other in MERGE_SAME:
+                if getattr(t, name) != getattr(target, name):
+                    return (
+                        f"Kurs {source.id} hat {other} als dieser Kurs: nur Kurse mit "
+                        "gleichem Format, Kontext und Ort werden zusammengeführt (abweichende Angaben "
+                        "vorher angleichen)."
+                    )
+    return None
+
+
+@dataclass
+class Candidate:
+    """A course that may be merged into another, with its Termine in date order."""
+
+    course: Course
+    termine: list[Appointment]
+
+
+def merge_candidates(session: Session, course: Course) -> list[Candidate]:
+    """The courses a person may merge into `course`: the same Format, Kontext and Ort, a Termin at
+    most `MERGE_WEEKS` weeks before or after one of its Termine, and allowed by `merge_refusal`;
+    by their first date. Nothing is merged without a person's choice."""
+    days = [t.date for t in course.appointments if t.date]
+    if not days or only_legacy(course):
+        return []
+    margin = dt.timedelta(weeks=MERGE_WEEKS)
+    stmt = (
+        select(Course)
+        .join(Appointment, Appointment.course_id == Course.id)
+        .where(
+            Course.id != course.id,
+            Appointment.date.between(min(days) - margin, max(days) + margin),
+            *[
+                getattr(Course, name).is_(None)
+                if getattr(course, name) is None
+                else getattr(Course, name) == getattr(course, name)
+                for name, _ in MERGE_SAME
+            ],
+        )
+        .distinct()
+    )
+    found = []
+    for other in session.scalars(stmt):
+        near = any(
+            abs((t.date - day).days) <= margin.days for t in other.appointments if t.date for day in days
+        )
+        if near and merge_refusal([other], course) is None:
+            found.append(Candidate(other, courses.in_order(other.appointments)))
+    return sorted(found, key=lambda c: (c.termine[0].date or dt.date.max, c.course.id))
+
+
+def merge_into(session: Session, sources: list[Course], target: Course, by: str) -> list[int]:
+    """Move every Termin of `sources` into `target` and delete the emptied courses; returns their IDs.
+
+    Abgeschlossen and Abgesagt Termine whose effective values differ from the target's keep their own
+    first (`courses.keep`), so what is counted cannot change; the others take the target's values.
+    `courses.move_termine` renumbers both sides (imported and Abgeschlossen numbers stay), refreshes
+    the hints and writes the Verlauf of the move. A source's contact goes to a target without one.
+    Each emptied course is deleted with the Verlauf row "Kurs gelöscht: zusammengeführt in Kurs X"
+    (field `merged_into`, which also sends an old link to the target). Raises `FormError` when
+    `merge_refusal` names a reason."""
+    sources = list({s.id: s for s in sources}.values())
+    if refusal := merge_refusal(sources, target):
+        raise FormError(refusal)
+    values = courses.course_values(target)
+    moving = []
+    for source in sources:
+        for t in source.appointments:
+            own = {name: getattr(t, name) for name in courses.VALUES}
+            if t.stage in courses.KEEP_STAGES and own != values:
+                courses.keep(
+                    session,
+                    t,
+                    own,
+                    by,
+                    f"Zusammengeführt in Kurs {target.id}: der Termin behält seine Angaben",
+                )
+            moving.append(t)
+    courses.move_termine(session, moving, target, by, MERGE_REASON)
+    deleted = []
+    for source in sources:
+        contact = source.contact
+        if target.contact_id is None and contact is not None and contact.place_id == target.place_id:
+            contacts.choose(session, target, contact, by)
+        session.expire(source, ["appointments"])
+        lists._log(
+            session,
+            "courses",
+            source.id,
+            MERGED_FIELD,
+            workflow.title_of_course(source),
+            target.id,
+            by,
+            MERGED_TEXT.format(target=target.id),
+        )
+        deleted.append(source.id)
+        session.delete(source)
+    session.flush()
+    return deleted
+
+
+def merged_into(session: Session, course_id: int) -> int | None:
+    """The course a deleted course was merged into (from its Verlauf row), or None."""
+    target = session.scalars(
+        select(HistoryEntry.new_value)
+        .where(
+            HistoryEntry.table_name == "courses",
+            HistoryEntry.row_id == course_id,
+            HistoryEntry.field == MERGED_FIELD,
+        )
+        .order_by(HistoryEntry.id.desc())
+        .limit(1)
+    ).first()
+    return int(target) if target else None

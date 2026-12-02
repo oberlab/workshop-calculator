@@ -13,7 +13,11 @@
   following Termine too) and then, if `dann` names one, takes the next step (confirm, done, final);
   `POST .../aktion` the other actions (back, cancel, delete, billed, calendar, and `split`: "Neue
   Gruppe ab diesem Termin", WM-176). A `termin` of another course (a Termin moved by a split, e.g. a
-  calendar link) redirects to its current course.
+  calendar link) redirects to its current course, also when that course was merged and deleted; the
+  address of a merged course leads to the course it was merged into.
+- `POST /planung/{course_id}/zusammenfuehren` (admins, WM-177): "Mit anderen Kursen zusammenführen":
+  the Termine of the chosen courses (`kurs`, several) move into this one and the emptied courses are
+  deleted (`series.merge_into`); the course page lists the candidates (`series.merge_candidates`).
 - `POST /planung/{course_id}/termine`: "Termine hinzufügen" (weekly, every two weeks, or dates).
 - `POST /planung/{course_id}/alle`: bulk actions over the course's Termine (`action`: `confirm`,
   `calendar`, `cancel`); the calendar gets one update per changed Termin.
@@ -30,7 +34,8 @@
 - `GET /api/planung/belegt?date=&start=&end=&exclude=`: who is booked at that time, for the team
   pickers (`{person ID: Termin}`).
 
-All are Team routes (`access.py`); what a stage allows is checked in `metrics.planning.workflow`.
+All but the merge (admins) are Team routes (`access.py`); what a stage allows is checked in
+`metrics.planning.workflow`.
 """
 
 import base64
@@ -612,7 +617,20 @@ def _course_page(request, session, course, t, *, new=False, errors=None, status_
     context = course_context(request, session, course, t, new=new, errors=errors) | (extra or {})
     context["calendar"] = calendar_context(request, t)
     context["correction"] = correction_context(session, t) if not new else {"on": False}
+    context["merge"] = None if new else merge_context(request, session, course)
     return page(request, "planung_course.html", context, status_code=status_code)
+
+
+def merge_context(request: Request, session: Session, course: Course) -> dict | None:
+    """ "Mit anderen Kursen zusammenführen" (WM-177): for admins, on a course that may be merged."""
+    login = current_login(request)
+    if login is None or not login.admin or series.only_legacy(course):
+        return None
+    return {
+        "candidates": series.merge_candidates(session, course),
+        "weeks": series.MERGE_WEEKS,
+        "open": request.query_params.get("zusammenfuehren") == "1",
+    }
 
 
 def _new_objects(day: dt.date | None = None) -> tuple[Course, Appointment]:
@@ -687,6 +705,9 @@ def show_course(course_id: int, request: Request):
             query = urlencode({k: v for k, v in request.query_params.items() if k != "termin"})
             target = f"/planung/{moved.course_id}?termin={moved.id}" + (f"&{query}" if query else "")
             return RedirectResponse(target, status_code=303)
+        # A course merged into another (WM-177) is deleted: its address leads to that course.
+        if session.get(Course, course_id) is None and (into := series.merged_into(session, course_id)):
+            return RedirectResponse(f"/planung/{into}", status_code=303)
         course = _get_course(session, course_id)
         t = _selected(course, wanted)
         return _course_page(request, session, course, t)
@@ -816,6 +837,33 @@ async def course_action(course_id: int, request: Request):
         if action in ("back", "undone", "cancel"):
             note = _calendar_after(request, session, t, by)
             message = " ".join(x for x in (message, note) if x)
+        return _back(t, message)
+
+
+@router.post("/planung/{course_id:int}/zusammenfuehren", response_class=HTMLResponse)
+async def merge_courses(course_id: int, request: Request):
+    """ "Mit anderen Kursen zusammenführen" (WM-177, admins): the chosen courses (`kurs`) into this one."""
+    form = await _form(request)
+    termin_id = _int(workflow.one(form, "termin"))
+    chosen = {i for value in form.get("kurs", []) if (i := _int(value)) is not None}
+    by = _who(request)
+    with get_sessionmaker()() as session:
+        course = _get_course(session, course_id)
+        t = _selected(course, termin_id)
+        sources = [c for i in sorted(chosen) if (c := session.get(Course, i)) is not None]
+        if len(sources) != len(chosen):
+            raise HTTPException(404, "Kurs nicht gefunden")
+        try:
+            deleted = series.merge_into(session, sources, course, by)
+        except FormError as error:
+            return _refused(request, session, course_id, termin_id, error)
+        session.commit()
+        names = ", ".join(str(i) for i in deleted)
+        moved = courses.termine_count(len(course.appointments))
+        message = (
+            f"Zusammengeführt: Kurs {names} in diesen Kurs übernommen und gelöscht; "
+            f"der Kurs hat jetzt {moved}."
+        )
         return _back(t, message)
 
 
