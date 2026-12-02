@@ -165,19 +165,16 @@ def test_team_members_accept_a_warning_on_the_course_page(world, monkeypatch):
             hints.StoredHint.appointment_id == t.id, hints.StoredHint.rule == "selber-tag"
         )
     ).one()
-    without = client.post(
-        f"/planung/{first}/akzeptieren",
-        data={"termin": t.id, "regel": "selber-tag", "schluessel": hint.key, "grund": ""},
-    )
-    assert without.status_code == 400 and "Bitte einen Grund angeben" in without.text
+    # No reason needed (WM-179): accepted, and shown without empty quotes.
     response = client.post(
         f"/planung/{first}/akzeptieren",
-        data={"termin": t.id, "regel": "selber-tag", "schluessel": hint.key, "grund": "zwei Gruppen"},
+        data={"termin": t.id, "regel": "selber-tag", "schluessel": hint.key, "grund": ""},
         follow_redirects=False,
     )
     assert response.status_code == 303
     decision = db.scalars(sa.select(HintDecision)).one()
     assert (decision.decided_by, decision.finding_key) == ("Team", f"termin:{_termin(db, second).id}")
+    assert decision.reason == "" and "„“" not in client.get(f"/planung/{first}").text
     assert "Akzeptiert von Team" in client.get(f"/planung/{first}").text
 
 

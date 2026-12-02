@@ -1027,8 +1027,9 @@ def is_accepted(session: Session, f: "Found | StoredHint") -> bool:
 def accept(
     session: Session, appointment_id: int, rule_id: str, reason: str, by: str, key: str | None = None
 ) -> HintDecision:
-    """Accept one warning on a Termin with a reason; `key` names the finding when the rule found
-    more than one. Blocking hints cannot be accepted. Team members and admins may accept."""
+    """Accept one warning on a Termin; `key` names the finding when the rule found more than one.
+    The reason is optional (Alex, 2026-12-02, WM-179; stored empty without one); who and when are
+    always recorded. Blocking hints cannot be accepted. Team members and admins may accept."""
     stored = list(
         session.scalars(
             select(StoredHint).where(StoredHint.appointment_id == appointment_id, StoredHint.rule == rule_id)
@@ -1042,8 +1043,6 @@ def accept(
         raise HintError("Ein blockierender Hinweis kann nicht akzeptiert werden; die Angaben müssen stimmen.")
     if len({h.key for h in stored}) > 1:
         raise HintError("Bitte den Hinweis einzeln akzeptieren.")
-    if not clean_name(reason):
-        raise HintError("Bitte einen Grund angeben.")
     hint = stored[0]
     if _accepted(session, appointment_id, rule_id, hint.key):
         raise HintError("Schon akzeptiert.")

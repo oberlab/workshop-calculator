@@ -1019,7 +1019,8 @@ def calendar_context(request: Request, t: Appointment) -> dict:
 
 @router.post("/planung/{course_id:int}/akzeptieren", response_class=HTMLResponse)
 async def accept_hint(course_id: int, request: Request):
-    """Accept one warning of a Termin with a reason (team members too; Alex, 2026-11-13)."""
+    """Accept one warning of a Termin, with an optional reason (team members too; Alex, 2026-11-13;
+    reason optional since WM-179)."""
     form = await _form(request)
     termin_id = _int(workflow.one(form, "termin"))
     with get_sessionmaker()() as session:

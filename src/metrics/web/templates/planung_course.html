@@ -501,7 +501,7 @@
           <div class="queue-body">
             <p class="queue-title">{{ h.text }}{% if h.other_appointment_id %} <a href="/planung/termin/{{ h.other_appointment_id }}">ansehen</a>{% endif %}</p>
             {% if decision %}
-            <p class="queue-decision">Akzeptiert von {{ decision.decided_by }} am {{ decision.decided_at.astimezone(timezone).strftime("%d.%m.%Y") }}: „{{ decision.reason }}“</p>
+            <p class="queue-decision">Akzeptiert von {{ decision.decided_by }} am {{ decision.decided_at.astimezone(timezone).strftime("%d.%m.%Y") }}{% if decision.reason %}: „{{ decision.reason }}“{% endif %}</p>
             {% elif h.blocking %}
             <p class="queue-decision">Blockiert die finale Bestätigung, bis die Angaben stimmen.</p>
             {% else %}
@@ -509,7 +509,7 @@
               <summary>Akzeptieren</summary>
               <form method="post" action="/planung/{{ course.id }}/akzeptieren"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="termin" value="{{ t.id }}"><input type="hidden" name="regel" value="{{ h.rule }}"><input type="hidden" name="schluessel" value="{{ h.key or '' }}">
-                {{ ui.field("Grund", "grund", type="textarea", required=true, help="Der Hinweis zählt dann nicht mehr, bleibt aber sichtbar.", attrs={"rows": 2, "required": true}) }}
+                {{ ui.field("Grund (optional)", "grund", type="textarea", help="Der Hinweis zählt dann nicht mehr, bleibt aber sichtbar.", attrs={"rows": 2}) }}
                 {{ ui.button("Akzeptieren", type="submit", kind="secondary", size="sm") }}
               </form>
             </details>

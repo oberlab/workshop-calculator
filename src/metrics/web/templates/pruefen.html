@@ -135,7 +135,7 @@
           <span>{{ rules[h.rule].title if h.rule in rules else h.rule }}</span>
         </p>
         {% if row.decision %}
-        <p class="queue-decision">Akzeptiert von {{ row.decision.decided_by }} am {{ when(row.decision.decided_at) }}: „{{ row.decision.reason }}“</p>
+        <p class="queue-decision">Akzeptiert von {{ row.decision.decided_by }} am {{ when(row.decision.decided_at) }}{% if row.decision.reason %}: „{{ row.decision.reason }}“{% endif %}</p>
         {% elif h.blocking %}
         <p class="queue-decision">Blockiert die finale Bestätigung, bis die Angaben stimmen.</p>
         {% else %}
@@ -143,7 +143,7 @@
           <summary>Akzeptieren</summary>
           <form method="post" action="/pruefen/akzeptieren"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="termin" value="{{ t.id }}"><input type="hidden" name="regel" value="{{ h.rule }}"><input type="hidden" name="schluessel" value="{{ h.key or '' }}"><input type="hidden" name="zurueck" value="{{ filter_query }}">
-            {{ ui.field("Grund", "grund", type="textarea", required=true, help="Der Hinweis zählt dann nicht mehr, bleibt aber als akzeptiert sichtbar.") }}
+            {{ ui.field("Grund (optional)", "grund", type="textarea", help="Der Hinweis zählt dann nicht mehr, bleibt aber als akzeptiert sichtbar.") }}
             <div class="row">{{ ui.button("Akzeptieren", type="submit", kind="secondary", size="sm") }}</div>
           </form>
         </details>
