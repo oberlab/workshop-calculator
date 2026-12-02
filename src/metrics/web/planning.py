@@ -450,7 +450,9 @@ def course_context(
         "t": t,
         "new": new,
         "termine": termine,
-        "numbered": sum(1 for a in termine if a.number is not None and a.stage != ABGESAGT),
+        "numbered": max(
+            (a.number for a in termine if a.number is not None and a.stage != ABGESAGT), default=0
+        ),
         "later": later,
         "series": {
             "rhythms": [(key, text) for key, (text, _) in series.RHYTHMS.items()],

@@ -259,6 +259,46 @@ def test_adding_termine_and_the_double_number_guard(world):
     assert any(h.rule == "terminnummer-doppelt" and h.other_appointment_id == t.id for h in stored)
 
 
+def _imported(db, t: Appointment, number: int | None) -> Appointment:
+    """Make `t` look like a Slack row with this recorded number (frozen)."""
+    t.source, t.number = "slack", number
+    db.flush()
+    return t
+
+
+def test_number_continues_after_imported_numbers(world):
+    """WM-173: after a frozen Termin with a number the count goes on from that number."""
+    db = world.db
+    day = TODAY - dt.timedelta(days=30)
+    t = _imported(db, workflow.create(db, world.basics(date=day.isoformat()), "Kim"), 3)
+    (later,) = series.add(db, t.course, [day + dt.timedelta(weeks=1)], t, "Kim")
+    assert (t.number, later.number) == (3, 4)
+    # A Termin dated before the imported Nr 3 takes its position; the gap up to 3 stays, and the
+    # numbers after it do not move.
+    (before,) = series.add(db, t.course, [day - dt.timedelta(weeks=1)], t, "Kim")
+    assert _numbers(t.course) == [(before.date, 1), (day, 3), (later.date, 4)]
+    # A cancelled Termin has no number and takes no position.
+    workflow.confirm(db, before, None, "Kim")
+    workflow.cancel(db, before, "Schule hat abgesagt", "Kim")
+    (after,) = series.add(db, t.course, [day + dt.timedelta(weeks=2)], t, "Kim")
+    assert _numbers(t.course) == [(before.date, None), (day, 3), (later.date, 4), (after.date, 5)]
+    stored = db.scalars(sa.select(StoredHint.rule).where(StoredHint.appointment_id == later.id)).all()
+    assert "terminnummer-doppelt" not in stored
+
+
+def test_number_after_imported_rows_without_or_below_the_position(world):
+    db = world.db
+    day = TODAY - dt.timedelta(days=30)
+    # An imported Termin without a number counts as a position, as before.
+    t = _imported(db, workflow.create(db, world.basics(date=day.isoformat()), "Kim"), None)
+    (second,) = series.add(db, t.course, [day + dt.timedelta(weeks=1)], t, "Kim")
+    assert (t.number, second.number) == (None, 2)
+    # An imported number below the position does not take the count back.
+    third = _imported(db, series.add(db, t.course, [day + dt.timedelta(weeks=2)], t, "Kim")[0], 1)
+    (fourth,) = series.add(db, t.course, [day + dt.timedelta(weeks=3)], t, "Kim")
+    assert _numbers(t.course) == [(day, None), (second.date, 2), (third.date, 1), (fourth.date, 4)]
+
+
 def test_bulk_confirm_skips_and_cancel_remaining(world):
     db = world.db
     first = TODAY + dt.timedelta(days=3)
@@ -311,6 +351,28 @@ def _post(client, url, data):
     response = client.post(url, data=data, follow_redirects=False)
     assert response.status_code == 303, response.text
     return response
+
+
+def test_course_page_after_an_imported_number(world, monkeypatch):
+    """WM-173: a single imported Termin with Nr 3 says its participants only count as an Einsatz;
+    "Termin N von M" uses the highest number, not the count."""
+    from tests.test_lists import _team
+
+    db = world.db
+    day = TODAY - dt.timedelta(days=30)
+    t = _imported(db, workflow.create(db, world.basics(date=day.isoformat()), "Kim"), 3)
+    course_id, t_id = t.course_id, t.id
+    db.commit()
+    client = _team(monkeypatch)
+    page = client.get(f"/planung/{course_id}").text
+    assert "hier zählen sie nur als Einsatz" in page and "Termin 3 von" not in page
+    (later,) = series.add(db, t.course, [day + dt.timedelta(weeks=1)], t, "Kim")
+    later_id = later.id
+    db.commit()
+    page = client.get(f"/planung/{course_id}?termin={t_id}").text
+    assert "Termin 3 von 4" in page and "hier zählen sie nur als Einsatz" in page
+    page = client.get(f"/planung/{course_id}?termin={later_id}").text
+    assert "Termin 4 von 4" in page
 
 
 def test_series_on_the_course_page_with_one_calendar_write_per_termin(world, fake, monkeypatch):  # noqa: F811

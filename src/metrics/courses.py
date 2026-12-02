@@ -209,6 +209,13 @@ def renumber(session: Session, course: Course, by: str) -> list[Appointment]:
     the same number, which the blocking hint "terminnummer-doppelt" catches before the second is
     counted (not for continuous formats). A changed number of an existing Termin is a Verlauf row
     ("neu berechnet").
+
+    After a frozen Termin with a number, the count continues from the higher of its position and
+    its number (WM-173): a course whose only Termin is a Slack row with number 3 gets number 4 for
+    the next Termin, not 2. Termine dated before a frozen higher number keep their position (1, 2,
+    ..., a gap up to the frozen number is fine); the count never goes back, so a frozen number
+    lower than the position (e.g. a counted number 1 with a Termin dated before it) only adds its
+    position, as before. A frozen Termin without a number counts as a position like any other.
     """
     session.flush()
     session.expire(course, ["appointments"])
@@ -218,6 +225,8 @@ def renumber(session: Session, course: Course, by: str) -> list[Appointment]:
         if t.stage != ABGESAGT:
             position += 1
         if frozen(t):
+            if t.stage != ABGESAGT and t.number is not None:
+                position = max(position, t.number)
             continue
         number = position if t.stage != ABGESAGT else None
         if t.number != number:

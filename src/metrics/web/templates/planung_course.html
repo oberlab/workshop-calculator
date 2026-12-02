@@ -186,7 +186,8 @@
 
       <section class="panel">
         <h2>Teilnehmende {% if t.stage in ("Geplant", "Bestätigt") %}<span class="section-note">Pflicht für den Abschluss, auch vorab eintragbar</span>{% endif %}</h2>
-        {% if termine|length > 1 %}<p class="help">In den Kennzahlen zählen die Teilnehmenden von Termin 1{% if t.number and t.number != 1 %}; hier zählen sie nur als Einsatz{% endif %}.</p>{% endif %}
+        {% set only_einsatz = t.number and t.number != 1 and not (t.source == "app" and t.format and t.format.continuous) %}
+        {% if termine|length > 1 or only_einsatz %}<p class="help">In den Kennzahlen zählen die Teilnehmenden von Termin 1{% if only_einsatz %}; hier zählen sie nur als Einsatz{% endif %}.</p>{% endif %}
         <div class="fields">
           {% for name, label in participant_fields %}{{ ui.field(label, name, t[name], type="number", attrs={"min": 0, "disabled": none if held_on else true}) }}{% endfor %}
         </div>
