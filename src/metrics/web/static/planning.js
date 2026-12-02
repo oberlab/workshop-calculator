@@ -226,3 +226,70 @@ if (form && material) {
     });
   }
 }
+
+// Unsaved changes (WM-168): the course form is saved with "Speichern" only (one Verlauf entry,
+// hint run and calendar update per save). Every other form on the page and every link reload it, so
+// show when the form holds unsaved changes, ask before another form throws them away, and let the
+// browser warn before the page is left. The step options (chosen date, "Hinweise geprüft") are
+// not changes of their own.
+if (form && form.querySelector(".form-actions")) {
+  const IGNORED = new Set(["csrf_token", "chosen", "checked", "dann"]);
+  const LOST =
+    "Deine Änderungen oben im Formular sind noch nicht gespeichert und gehen verloren. Trotzdem fortfahren?";
+  const note = form.querySelector("[data-unsaved-note]");
+
+  function state() {
+    const entries = [];
+    for (const [name, value] of new FormData(form)) {
+      if (!IGNORED.has(name)) entries.push(`${name}=${typeof value === "string" ? value : value.name}`);
+    }
+    return entries.sort().join("&");
+  }
+
+  // A refused save shows the entered values again: they are still unsaved.
+  let saved = form.hasAttribute("data-unsaved") ? null : state();
+  let leaving = false;
+  const dirty = () => state() !== saved;
+
+  function update() {
+    if (note) note.hidden = !dirty();
+  }
+  document.addEventListener("input", update);
+  document.addEventListener("change", update);
+  document.body.addEventListener("htmx:afterSwap", update);
+  form.addEventListener("click", update); // "entfernen" buttons remove rows without an input event
+  update();
+
+  document.addEventListener(
+    "submit",
+    (event) => {
+      if (event.target === form) {
+        leaving = true;
+        return;
+      }
+      if (dirty() && !window.confirm(LOST)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      leaving = true;
+    },
+    true,
+  );
+
+  // "Änderungen verwerfen" throws them away on purpose.
+  form.querySelector("a.reset")?.addEventListener("click", () => {
+    leaving = true;
+  });
+
+  window.addEventListener("beforeunload", (event) => {
+    if (leaving || !dirty()) return;
+    event.preventDefault();
+    event.returnValue = ""; // older browsers need it set
+  });
+  // Back from the bfcache (or a cancelled leave): count again.
+  window.addEventListener("pageshow", () => {
+    leaving = false;
+    update();
+  });
+}

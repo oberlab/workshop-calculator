@@ -792,6 +792,9 @@ a.card:hover { background: var(--accent-tint); }
 .new-value { font-size: 0.8rem; font-weight: 400; color: var(--warning-ink); }
 .place-note { font-size: 0.8rem; font-weight: 700; color: var(--warning-ink); }
 .form-actions { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+.unsaved-note { color: var(--warning-ink); font-size: 0.9rem; font-weight: 600; }
+.unsaved-note::before { content: "● "; }
+.unsaved-note[hidden] { display: none; }
 
 .team { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; margin-top: 12px; align-items: start; }
 .team-hint { grid-column: 1 / -1; }

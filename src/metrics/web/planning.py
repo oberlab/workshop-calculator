@@ -650,7 +650,15 @@ def _refused(request, session, course_id: int, termin_id: int | None, error: For
             if workflow.WORKLOAD in allowed:
                 workflow._apply_workload(course, form, [])
             workflow._apply_appointment(session, t, form, allowed, [])
-        response = _course_page(request, session, course, t, errors=error.messages, status_code=400)
+        response = _course_page(
+            request,
+            session,
+            course,
+            t,
+            errors=error.messages,
+            status_code=400,
+            extra={"unsaved": form is not None},
+        )
     session.rollback()
     return response
 

@@ -50,7 +50,7 @@
 
 <div class="course-layout">
   <div class="course-main">
-    <form id="course-form" class="course-form" method="post" action="{% if new %}/planung/neu{% else %}/planung/{{ course.id }}{% endif %}" data-course="{{ t.id or '' }}" data-school-places='{{ school_places|tojson|forceescape }}'><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <form id="course-form" class="course-form" method="post" action="{% if new %}/planung/neu{% else %}/planung/{{ course.id }}{% endif %}" data-course="{{ t.id or '' }}"{% if unsaved %} data-unsaved{% endif %} data-school-places='{{ school_places|tojson|forceescape }}'><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       {% if not new %}<input type="hidden" name="termin" value="{{ t.id }}">{% endif %}
 
       <section class="panel">
@@ -229,6 +229,7 @@
       <div class="form-actions">
         {{ ui.button("Kurs anlegen" if new else "Speichern", type="submit") }}
         {% if not new %}<a class="reset" href="/planung/{{ course.id }}?termin={{ t.id }}">Änderungen verwerfen</a>{% endif %}
+        <span class="unsaved-note" data-unsaved-note role="status" hidden>Ungespeicherte Änderungen</span>
       </div>
       {% endif %}
     </form>

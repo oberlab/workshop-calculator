@@ -121,6 +121,9 @@ def test_errors_keep_the_entered_values(world, monkeypatch):
     assert response.status_code == 400
     assert "Zum Bestätigen fehlt: Ort" in response.text and "Bitte Laptops" in response.text
     assert _termin(world.db, course_id).stage == GEPLANT
+    # The kept values are still unsaved: the page marks them so (WM-168); a plain view does not.
+    assert 'id="course-form"' in response.text and " data-unsaved " in response.text
+    assert " data-unsaved " not in client.get(f"/planung/{course_id}").text
 
 
 def test_cancel_and_delete_in_the_pages(world, monkeypatch):
