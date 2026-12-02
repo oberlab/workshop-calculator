@@ -142,6 +142,9 @@ confirm_reminder = false
 # Internal ranking of sessions per instructor with Slack profile pictures (needs users:read).
 # Shown only on the analysis page (team login).
 instructor_ranking = false
+# The "Arbeitszeit" panel on the course page (the course's own values of the workload estimate).
+# Off hides it in every stage; values stored earlier are kept and still count on the Team page.
+course_workload = false
 
 
 # Projects for the first data load: they seed the Kontexte list, which owns the project pages

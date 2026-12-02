@@ -224,7 +224,7 @@
       {% endif %}
 
       {% if form_on %}
-      {{ workload_panel(true) }}
+      {% if workload_on %}{{ workload_panel(true) }}{% endif %}
 
       <div class="form-actions">
         {{ ui.button("Kurs anlegen" if new else "Speichern", type="submit") }}
@@ -234,7 +234,8 @@
       {% endif %}
     </form>
 
-    {% if not form_on and "workload" in editable %}
+    {% if not workload_on %}{# the Arbeitszeit panel is off (WM-172) #}
+    {% elif not form_on and "workload" in editable %}
     <form method="post" action="/planung/{{ course.id }}/aktion"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="action" value="workload"><input type="hidden" name="termin" value="{{ t.id }}">
       {% call workload_panel(true) %}{{ ui.button("Speichern", type="submit", kind="secondary", size="sm") }}{% endcall %}

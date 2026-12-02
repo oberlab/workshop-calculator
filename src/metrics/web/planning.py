@@ -490,6 +490,7 @@ def course_context(
         },
         "participant_fields": workflow.PARTICIPANT_FIELDS,
         "workload": workload_context(course, t, new),
+        "workload_on": get_instance().course_workload,  # the Arbeitszeit panel (WM-172)
         "asks_municipalities": workflow.asks_municipalities(t),
         "municipalities": _municipalities(session),
         "hints_by_termin": stored,

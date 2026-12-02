@@ -5,6 +5,7 @@ The Done-when check of the ticket: the table matches a SQL calculation per perso
 "Wer ist frei?" agrees with the team picker.
 """
 
+import dataclasses
 import datetime as dt
 import re
 from decimal import Decimal
@@ -16,6 +17,7 @@ from metrics import hints, lists
 from metrics.db import ABGESCHLOSSEN, CONFIRMED, Format, HistoryEntry, Person, StoredHint
 from metrics.instance import WorkloadRule, load_workload
 from metrics.planning import lanes, workflow, workload
+from metrics.web import planning as planning_web
 from tests.test_mine import NEXT_MONDAY, TODAY, _as, _termin, world  # noqa: F401 (fixture)
 
 TUESDAY, WEDNESDAY = NEXT_MONDAY + dt.timedelta(days=1), NEXT_MONDAY + dt.timedelta(days=2)
@@ -262,7 +264,52 @@ def _own(db, t, by="Kim", **values):
     return workflow.save(db, t, {k: [v] for k, v in values.items()}, by, only={workflow.WORKLOAD})
 
 
-def test_course_values_override_the_rule_and_match_sql(week, monkeypatch):
+@pytest.fixture
+def panel_on(instance, monkeypatch):
+    """The instance switch `course_workload` on: the course page shows the Arbeitszeit panel."""
+    monkeypatch.setattr(
+        planning_web, "get_instance", lambda: dataclasses.replace(instance, course_workload=True)
+    )
+
+
+def test_panel_is_off_in_the_public_example(instance):
+    """WM-172 (Alex, 2026-12-02): the Arbeitszeit panel is off unless the instance switches it on."""
+    assert instance.course_workload is False
+
+
+def test_course_page_hides_the_panel_and_saving_keeps_the_values(week, monkeypatch):
+    """With the switch off no stage shows the panel; saving the course leaves stored values as they
+    are, and they keep counting."""
+    w, t = week
+    a = t["a"]
+    _own(w.db, a, travel_hours="0", support_overhead_hours="2")
+    w.db.commit()
+    client = _as(monkeypatch, "Kim", "kc-kim")
+    page = client.get(f"/planung/{a.course_id}?termin={a.id}").text
+    assert 'id="course-form"' in page  # Geplant, the main form is on
+    assert 'id="arbeitszeit"' not in page and 'name="travel_hours"' not in page
+    assert client.get("/planung/neu").status_code == 200
+    assert 'id="arbeitszeit"' not in client.get("/planung/neu").text
+
+    response = client.post(
+        f"/planung/{a.course_id}",
+        data=w.basics(termin=a.id, date=TUESDAY.isoformat(), end_time="11:30", support=[str(w.lea.id)]),
+        follow_redirects=False,
+    )
+    assert response.status_code == 303, response.text
+    w.db.expire_all()
+    assert a.end_time == dt.time(11, 30)  # saved
+    assert (a.course.travel_hours, a.course.support_overhead_hours) == (0, 2)  # kept
+    assert workload.estimate(a, lanes.LEAD).travel == 0  # still counts: the course's 0, not the place's 1 h
+
+    a.stage = ABGESCHLOSSEN
+    w.db.commit()
+    page = client.get(f"/planung/{a.course_id}?termin={a.id}").text
+    assert 'id="arbeitszeit"' not in page and 'value="workload"' not in page
+    assert (a.course.travel_hours, a.course.support_overhead_hours) == (0, 2)
+
+
+def test_course_values_override_the_rule_and_match_sql(week, monkeypatch, panel_on):
     """WM-131 follow-up (Alex, 2026-11-16): a course's own values come first, then the Format's or
     the place's, then the default; the table still matches the SQL calculation."""
     w, t = week
@@ -355,7 +402,7 @@ def test_course_values_override_the_rule_and_match_sql(week, monkeypatch):
         _own(db, a, travel_hours="-1")
 
 
-def test_course_values_stay_editable_when_abgeschlossen(week, monkeypatch):
+def test_course_values_stay_editable_when_abgeschlossen(week, monkeypatch, panel_on):
     """They change no chart, so a counted course keeps them editable (the other fields are locked)."""
     w, t = week
     a = t["a"]

@@ -438,6 +438,7 @@ class Instance:
     theme: Theme
     instructor_aliases: dict[str, str] = field(default_factory=dict)
     instructor_ranking: bool = False
+    course_workload: bool = False  # the Arbeitszeit panel on the course page (WM-172)
     location_school_types: dict[str, str] = field(default_factory=dict)
     location_municipalities: dict[str, str] = field(default_factory=dict)
     location_coordinates: dict[str, tuple[float, float]] = field(default_factory=dict)  # (lat, lon)
@@ -580,6 +581,7 @@ def load_instance(instance_dir: Path) -> Instance:
         },
         # Internal view; keep it off for anything public.
         instructor_ranking=bool(config.get("features", {}).get("instructor_ranking", False)),
+        course_workload=bool(config.get("features", {}).get("course_workload", False)),
         location_school_types=school_types,
         location_municipalities=municipalities,
         location_coordinates=coordinates,
