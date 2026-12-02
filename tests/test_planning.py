@@ -165,7 +165,8 @@ def test_team_members_accept_a_warning_on_the_course_page(world, monkeypatch):
             hints.StoredHint.appointment_id == t.id, hints.StoredHint.rule == "selber-tag"
         )
     ).one()
-    # No reason needed (WM-179): accepted, and shown without empty quotes.
+    # An Info hint needs no reason (WM-179/WM-180): accepted, and shown without empty quotes.
+    assert "Grund (optional)" in page
     response = client.post(
         f"/planung/{first}/akzeptieren",
         data={"termin": t.id, "regel": "selber-tag", "schluessel": hint.key, "grund": ""},

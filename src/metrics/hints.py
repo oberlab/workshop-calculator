@@ -75,6 +75,8 @@ KRITISCH = "Kritisch"
 WICHTIG = "Wichtig"
 INFO = "Info"
 LEVELS = (KRITISCH, WICHTIG, INFO)
+# Accepting a hint of these levels needs a reason; for Info it is optional (WM-180).
+REASON_REQUIRED = (KRITISCH, WICHTIG)
 # The `hint_badge` macro's names for the levels.
 BADGE = {KRITISCH: "high", WICHTIG: "medium", INFO: "low"}
 
@@ -1028,8 +1030,9 @@ def accept(
     session: Session, appointment_id: int, rule_id: str, reason: str, by: str, key: str | None = None
 ) -> HintDecision:
     """Accept one warning on a Termin; `key` names the finding when the rule found more than one.
-    The reason is optional (Alex, 2026-12-02, WM-179; stored empty without one); who and when are
-    always recorded. Blocking hints cannot be accepted. Team members and admins may accept."""
+    Kritisch and Wichtig need a reason; for Info it is optional and stored empty without one (Alex,
+    2026-12-02, WM-179/WM-180). Who and when are always recorded. Blocking hints cannot be accepted.
+    Team members and admins may accept."""
     stored = list(
         session.scalars(
             select(StoredHint).where(StoredHint.appointment_id == appointment_id, StoredHint.rule == rule_id)
@@ -1044,6 +1047,8 @@ def accept(
     if len({h.key for h in stored}) > 1:
         raise HintError("Bitte den Hinweis einzeln akzeptieren.")
     hint = stored[0]
+    if hint.level in REASON_REQUIRED and not clean_name(reason):
+        raise HintError("Bitte einen Grund angeben.")
     if _accepted(session, appointment_id, rule_id, hint.key):
         raise HintError("Schon akzeptiert.")
     decision = HintDecision(
