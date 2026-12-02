@@ -1139,6 +1139,15 @@ table.mun input[type="number"] { width: 90px; }
 .bulk form { margin: 0; }
 .add-form > .btn { justify-self: start; }
 .add-termine + .field-label { margin-top: 16px; }
+/* One Termin (WM-175): heading with "+ Termine hinzufügen", then the line; the open form takes the
+   full width below the line while its button stays in the heading. */
+.termine-head { position: relative; margin-bottom: 0; }
+.termine-head > .add-termine { margin-top: 0; }
+.termine-head > .add-termine[open] { order: 2; flex-basis: 100%; }
+.termine-head > .add-termine[open] > summary { position: absolute; top: 0; right: 0; }
+.termine-head > .add-termine[open] > .add-form { margin-top: 0; }
+.termine-single { order: 1; flex-basis: 100%; display: grid; gap: 4px; }
+.termine-single p { margin: 0; }
 /* After the course: the phone form (WM-133) */
 .after-form { display: grid; gap: 16px; max-width: 560px; }
 .steppers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
