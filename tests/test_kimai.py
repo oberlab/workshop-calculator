@@ -161,20 +161,24 @@ def test_one_run_reads_absences_and_weekly_hours(team, fake, caplog):
     # and the proposed Tom (not in Kimai); Ute is disabled in Kimai and inactive in the app.
     assert message.startswith(
         "5 people matched (0 by hand, 5 by e-mail), 2 Kimai users and 2 active people without a match; "
-        "absences: 5 new, 0 changed, 0 withdrawn, 0 back; weekly hours changed for 0"
+        "absences: 5 new, 0 changed, 0 withdrawn, 0 back; public holidays: 4 in the window, "
+        "days 20 new, 0 changed, 0 withdrawn, 0 back; weekly hours changed for 0"
     )
     # Logs carry counts only: no names, e-mails or the token.
     for secret in ("Mira", "Buchhaltung", "example.org", "example.net", kimai_fake.DEFAULT_TOKEN):
         assert secret not in caplog.text
-    lea = _absences(db, "Lea Muster")
+    lea = [a for a in _absences(db, "Lea Muster") if a.kind != "Feiertag"]
     assert [(a.day, a.kind) for a in lea] == [
         (NEXT_MONDAY + dt.timedelta(days=i), "Urlaub") for i in range(3)
     ]
-    assert [(a.day, a.kind, a.half_day) for a in _absences(db, "Sam Demo")] == [
+    assert [(a.day, a.kind, a.half_day) for a in _absences(db, "Sam Demo") if a.kind != "Feiertag"] == [
         (TODAY + dt.timedelta(days=1), "Krank", False)
     ]
-    assert [(a.kind, a.half_day) for a in _absences(db, "Kim Beispiel")] == [("Urlaub", True)]
-    assert _absences(db, "Jo Probe") == []  # only requested, not approved
+    assert [(a.kind, a.half_day) for a in _absences(db, "Kim Beispiel") if a.kind != "Feiertag"] == [
+        ("Urlaub", True)
+    ]
+    # Jo's vacation is only requested, not approved: only the public holidays.
+    assert {a.kind for a in _absences(db, "Jo Probe")} == {"Feiertag"}
     # The weekly hours of the demo are what Kimai's contracts say (month and day contracts too).
     people = _people(db)
     assert {n: people[n].weekly_hours for n in ("Kim Beispiel", "Lea Muster", "Jo Probe")} == {
@@ -186,7 +190,10 @@ def test_one_run_reads_absences_and_weekly_hours(team, fake, caplog):
     # The app never wrote to Kimai and asked only GET.
     assert state.writes == [] and all(r.startswith("GET ") for r in state.requests)
     # A second run changes nothing.
-    assert "absences: 0 new, 0 changed, 0 withdrawn, 0 back; weekly hours changed for 0" in _run()
+    assert (
+        "absences: 0 new, 0 changed, 0 withdrawn, 0 back; public holidays: 4 in the window, "
+        "days 0 new, 0 changed, 0 withdrawn, 0 back; weekly hours changed for 0"
+    ) in _run()
 
 
 def _planned_termin(db, person: Person) -> Appointment:
@@ -528,4 +535,139 @@ def test_kimai_check_lists_the_absence_types_plainly(team, fake, capsys, monkeyp
     assert (
         "GET /absences/types: holiday, other, parental, sickness, sickness_child, time_off, unpaid_vacation\n"
         in out
+    )
+
+
+# --- Public holidays (WM-183) --------------------------------------------------------------------
+
+CHRISTMAS = dt.date(2026, 12, 25)
+
+
+def test_public_holiday_fields():
+    """As Kimai 2.72 answers them (checked 2026-12-02); the group path is assumed."""
+    h = {"id": 9, "date": "2026-12-25T00:00:00+0100", "name": "1. Weihnachtsfeiertag", "halfDay": False}
+    assert (km.holiday_day(h), km.holiday_half_day(h), km.holiday_group(h)) == (CHRISTMAS, False, None)
+    for text in ("2026-12-25T00:00:00Z", "2026-12-25T00:00:00", "2026-12-25", "2026-12-25T00:00:00+01:00"):
+        assert km.holiday_day({"date": text}) == CHRISTMAS
+    assert km.holiday_day({"date": "kaputt"}) is None and km.holiday_day({}) is None
+    assert km.holiday_half_day({**h, "halfDay": True})
+    assert km.holiday_key(h, 3, CHRISTMAS) == "feiertag:9:3"
+    assert km.holiday_key({"date": "2026-12-25"}, 3, CHRISTMAS) == "feiertag:2026-12-25:3"
+    # No group: everyone, whatever the user's (empty) preference says.
+    empty = _user((km.HOLIDAY_GROUP_PREFERENCE, ""))
+    assert km.holiday_applies(h, empty) and km.holiday_applies({**h, "publicHolidayGroup": None}, _user())
+    # With a group (an ID or an object with one): only users whose preference names it.
+    bavaria = _user((km.HOLIDAY_GROUP_PREFERENCE, "3"))
+    for group in (3, "3", {"id": 3, "name": "Bayern"}):
+        held = {**h, "publicHolidayGroup": group}
+        assert km.holiday_group(held) == "3"
+        assert km.holiday_applies(held, bavaria)
+        assert not km.holiday_applies(held, empty) and not km.holiday_applies(held, _user())
+        assert not km.holiday_applies(held, _user((km.HOLIDAY_GROUP_PREFERENCE, "4")))
+
+
+def test_done_when_a_public_holiday_is_an_absence_day_for_everyone(team, fake, monkeypatch):
+    """A public holiday in Kimai becomes an absence day of every matched person, shows as "Feiertag"
+    to everyone on the Team page, marks them busy in the pickers, flags a Termin that day and is
+    withdrawn when it goes from Kimai (and back when it returns)."""
+    from tests.test_mine import _as
+
+    state, _ = fake
+    db = team
+    people = _people(db)
+    jo = people["Jo Probe"]
+    t = _planned_termin(db, jo)
+    t.date = CHRISTMAS
+    db.commit()
+    assert "public holidays: 4 in the window, days 20 new" in _run()
+
+    rows = [a for a in _absences(db) if a.kind == "Feiertag"]
+    matched = {people[n].id for n in ("Kim Beispiel", "Lea Muster", "Sam Demo", "Jo Probe", "Ben Vorlage")}
+    # Heiligabend (half day), both Christmas days (the 26th is a Saturday) and New Year 2027; New
+    # Year 2026 lies before the window.
+    days = [dt.date(2026, 12, 24), CHRISTMAS, dt.date(2026, 12, 26), dt.date(2027, 1, 1)]
+    for person_id in matched:
+        mine = [(a.day, a.half_day) for a in rows if a.person_id == person_id]
+        assert mine == [(d, d.day == 24) for d in days]
+    assert {a.person_id for a in rows} == matched  # nobody unmatched (Mira, Tom)
+    assert all(a.kimai_key.startswith("feiertag:") and a.withdrawn_at is None for a in rows)
+
+    # The hint names the holiday (it is not private).
+    hint = sa.select(StoredHint).where(StoredHint.appointment_id == t.id, StoredHint.rule == "abwesend")
+    assert f"Jo ist am {CHRISTMAS:%d.%m.%Y} abwesend (Feiertag)" in db.scalars(hint).one().text
+    # The team pickers mark everyone matched that day.
+    kim = _as(monkeypatch, "Kim", demo.LOGIN_SUBJECT)
+    busy = kim.get(f"/api/planung/belegt?date={CHRISTMAS}").json()
+    assert {int(k) for k, v in busy.items() if v == "Feiertag (Kimai)"} == matched
+    # Everyone sees "Feiertag" for everyone, and the half day.
+    page = kim.get(f"/team?datum={CHRISTMAS}&frei={CHRISTMAS}").text
+    assert "Feiertag (halbtags)" in page
+    assert f"{jo.short_name}: Feiertag" in page  # "Wer ist frei?"
+    assert workload.absences(db, CHRISTMAS, CHRISTMAS, own=None)[jo.id] == {CHRISTMAS: "Feiertag"}
+
+    # Removed in Kimai: withdrawn for everyone, never deleted; the hint goes. Back: the mark goes.
+    (christmas_id,) = [i for i, h in state.holidays.items() if km.holiday_day(h) == CHRISTMAS]
+    removed = state.holidays.pop(christmas_id)
+    assert "public holidays: 3 in the window, days 0 new, 0 changed, 5 withdrawn, 0 back" in _run()
+    db.expire_all()
+    gone = [a for a in _absences(db) if a.kimai_key.startswith(f"feiertag:{christmas_id}:")]
+    assert len(gone) == 5 and all(a.withdrawn_at is not None for a in gone)
+    assert db.scalars(hint).first() is None
+    assert "Feiertag (Kimai)" not in workflow.busy_people(db, CHRISTMAS, None, None).values()
+    state.holidays[christmas_id] = removed
+    assert "days 0 new, 0 changed, 0 withdrawn, 5 back" in _run()
+    db.expire_all()
+    assert db.scalars(hint).first() is not None
+
+
+def test_public_holidays_follow_the_group(team, fake):
+    """[assumed] A holiday of a group applies only to the users whose preference names it."""
+    state, _ = fake
+    db = team
+    state.holidays.clear()
+    state.add_holiday(CHRISTMAS, "Nur Gruppe 3", group={"id": 3})
+    state.users[2]["preferences"].append({"name": km.HOLIDAY_GROUP_PREFERENCE, "value": "3"})  # Lea
+    assert "public holidays: 1 in the window, days 1 new" in _run()
+    (row,) = [a for a in _absences(db) if a.kind == "Feiertag"]
+    assert row.person_id == _people(db)["Lea Muster"].id
+
+
+def test_a_failing_holiday_request_changes_nothing(team, fake, monkeypatch):
+    state, _ = fake
+    db = team
+    _run()
+    before = [(a.id, a.withdrawn_at) for a in _absences(db)]
+    state.holidays.clear()  # would withdraw every holiday
+    state.add(4, NEXT_MONDAY, "sickness")  # would be a new absence
+    answer = state.answer
+
+    def failing(path, query):
+        return (500, None) if path.endswith(km.PUBLIC_HOLIDAYS) else answer(path, query)
+
+    monkeypatch.setattr(state, "answer", failing)
+    job = next(j for j in scheduler.JOBS if j.name == "kimai")
+    assert scheduler.run_job(job, NOW) is False
+    message = db.scalars(
+        sa.select(scheduler.JobRun.message)
+        .where(scheduler.JobRun.job == "kimai")
+        .order_by(scheduler.JobRun.id.desc())
+    ).first()
+    assert message == "KimaiError: GET /public-holidays: HTTP 500"
+    assert [(a.id, a.withdrawn_at) for a in _absences(db)] == before
+
+
+def test_kimai_check_prints_the_public_holidays(team, fake, capsys, monkeypatch):
+    from metrics import cli
+
+    state, _ = fake
+    monkeypatch.setattr("sys.argv", ["metrics", "kimai-check", "--today", TODAY.isoformat()])
+    cli.main()
+    out = capsys.readouterr().out
+    assert "GET /public-holidays: 5 Feiertage, Jahre: 2026, 2027; keine Gruppen, gelten für alle\n" in out
+    state.add_holiday(CHRISTMAS, "Nur Gruppe 3", group=3)
+    state.users[2]["preferences"].append({"name": km.HOLIDAY_GROUP_PREFERENCE, "value": "3"})
+    cli.main()
+    out = capsys.readouterr().out
+    assert (
+        "GET /public-holidays: 6 Feiertage, Jahre: 2026, 2027; Gruppen: 3 (Nutzer mit einer Gruppe: 1)" in out
     )

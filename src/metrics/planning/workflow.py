@@ -830,10 +830,12 @@ def busy_people(
 
     Termine in planning on that day (Geplant, Bestätigt, Durchgeführt); with times on both sides only
     the overlapping ones count, without a time every Termin of the day does. A person away that day
-    in Kimai (WM-142) is "abwesend (Kimai)", whatever else is planned; never the kind of absence.
+    in Kimai (WM-142) is "abwesend (Kimai)", whatever else is planned; never the kind of absence,
+    but a public holiday says "Feiertag (Kimai)" (WM-183).
     """
     busy: dict[int, str] = {
-        pid: f"{absences.ABSENT} (Kimai)" for pid in absences.by_person(session, day, day)
+        pid: f"{absences.public(days[day])} (Kimai)"
+        for pid, days in absences.by_person(session, day, day).items()
     }
     stmt = (
         select(Appointment)

@@ -5,20 +5,26 @@ assumes, at `http://127.0.0.1:8765/api` (set `KIMAI_URL` to it and `KIMAI_TOKEN`
 prints). The users are the people of `metrics demo-data` (`example.org` e-mails), except that Mira
 Testfeld has another e-mail in Kimai (to be assigned by hand) and Kimai has an extra user nobody in
 the app matches. Their contracts give the demo's weekly hours in each contract type; Ben Vorlage has
-no contract. A few absences lie around the start day (one of them only requested).
+no contract. A few absences lie around the start day (one of them only requested). The public
+holidays are New Year of the start day's year and of the next, and that year's Christmas: the 24th
+as a half day, the 25th and the 26th, without a group (as on the real instance, WM-183).
 
 - `GET /api/users`, `/api/users/{id}`, `/api/users/me`, `/api/absences?user=&begin=&end=`,
-  `/api/absences/calendar`, `/api/absences/types`, `/api/version`: as Kimai answers them, with
+  `/api/absences/calendar`, `/api/absences/types`, `/api/public-holidays`, `/api/version`: as
+  Kimai answers them, with
   `Authorization: Bearer <token>`. The token's own user is "Buchhaltung" (`ME`). The list carries
   the e-mail as Kimai 2.72 does (`list_email=False` leaves it out); only the single user has
-  `preferences` and `roles`.
+  `preferences` and `roles`. The public holidays come as Kimai 2.72 answers them: every one, whatever
+  `begin`/`end` say, the date with the local offset ("2026-12-25T00:00:00+0100").
 - Two switches play a token with too few permissions (`--eingeschraenkt`): `others_without_contract`
   hides the contract preferences of everyone but the token's own user, `absences_own_only` answers
   403 to absences of other users.
 - Anything but GET on `/api/…` is refused with 405 and counted: the app never writes to Kimai.
 - For trying it out (no token): `POST /_abwesenheit?email=…&date=2026-11-20&type=holiday&days=1`
   adds an approved absence (one per day, weekends skipped); `POST /_entfernen?id=…` removes one
-  (as a cancelled vacation would); `POST /_wochenstunden?email=…&hours=32` sets a week contract;
+  (as a cancelled vacation would); `POST /_feiertag?date=2026-12-31&name=…&half=1` adds a public
+  holiday, `POST /_feiertag_entfernen?id=…` removes one; `POST /_wochenstunden?email=…&hours=32`
+  sets a week contract;
   `GET /_state` shows everything as JSON.
 """
 
@@ -83,6 +89,7 @@ class FakeKimai:
     token: str = DEFAULT_TOKEN
     users: dict[int, dict] = field(default_factory=dict)
     absences: dict[int, dict] = field(default_factory=dict)
+    holidays: dict[int, dict] = field(default_factory=dict)  # public holidays (WM-183)
     writes: list[str] = field(default_factory=list)
     requests: list[str] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -111,7 +118,25 @@ class FakeKimai:
         fake.add(sam, _workday(today, 1), "sickness")
         fake.add(kim, _workday(today, 3), "holiday", half_day=True)
         fake.add(jo, _workday(next_monday, 1), "holiday", status="requested")
+        year = today.year
+        fake.add_holiday(dt.date(year, 1, 1), "Neujahr")
+        fake.add_holiday(dt.date(year, 12, 24), "Heiligabend", half_day=True)
+        fake.add_holiday(dt.date(year, 12, 25), "1. Weihnachtsfeiertag")
+        fake.add_holiday(dt.date(year, 12, 26), "2. Weihnachtsfeiertag")
+        fake.add_holiday(dt.date(year + 1, 1, 1), "Neujahr")
         return fake
+
+    def add_holiday(self, day: dt.date, name: str, half_day: bool = False, group=None) -> int:
+        """A public holiday as Kimai 2.72 answers it (the offset of German winter time)."""
+        self._next += 1
+        self.holidays[self._next] = {
+            km.HOLIDAY_ID: self._next,
+            km.HOLIDAY_DATE: f"{day.isoformat()}T00:00:00+0100",
+            km.HOLIDAY_NAME: name,
+            km.HOLIDAY_HALF_DAY: half_day,
+            km.HOLIDAY_GROUP: group,
+        }
+        return self._next
 
     def user_by_email(self, email: str) -> dict | None:
         key = km.email_key(email)
@@ -187,6 +212,8 @@ class FakeKimai:
         if path.startswith("/users/"):
             user = self.users.get(int(path.rsplit("/", 1)[1])) if path.rsplit("/", 1)[1].isdigit() else None
             return (200, self._user_json(user, True)) if user else (404, {"message": "Not found"})
+        if path == km.PUBLIC_HOLIDAYS:
+            return 200, sorted(self.holidays.values(), key=lambda h: (h[km.HOLIDAY_DATE], h[km.HOLIDAY_ID]))
         if path == km.ABSENCE_TYPES:
             return 200, {k: k.replace("_", " ").title() for k in km.KINDS}
         if path in (km.ABSENCES, km.ABSENCES_CALENDAR):
@@ -209,6 +236,7 @@ class FakeKimai:
         return {
             "users": list(self.users.values()),
             "absences": list(self.absences.values()),
+            "public_holidays": list(self.holidays.values()),
             "writes": self.writes,
         }
 
@@ -268,6 +296,15 @@ def _handler(fake: FakeKimai):
                         return self._send(201, {"ids": ids})
                     if url.path == "/_entfernen":
                         removed = fake.absences.pop(int(query["id"]), None)
+                        return self._send(204 if removed else 404)
+                    if url.path == "/_feiertag":
+                        day = dt.date.fromisoformat(query["date"])
+                        hid = fake.add_holiday(
+                            day, query.get("name", "Feiertag"), query.get("half") in ("1", "true")
+                        )
+                        return self._send(201, {"id": hid})
+                    if url.path == "/_feiertag_entfernen":
+                        removed = fake.holidays.pop(int(query["id"]), None)
                         return self._send(204 if removed else 404)
                     if url.path == "/_wochenstunden":
                         user = fake.user_by_email(query["email"])
