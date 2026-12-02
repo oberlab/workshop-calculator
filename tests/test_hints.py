@@ -663,13 +663,12 @@ def test_accepting_a_warning_keeps_it_visible_but_uncounted(seeded):
     t = courses.add_appointment(seeded, course, by="Kim", date=TODAY - dt.timedelta(days=3), stage=GEPLANT)
     hints.refresh(seeded, [t.id], TODAY)
     assert hints.sidebar_counts(seeded) == {"hints_high": 1, "hints_medium": 0}
-    with pytest.raises(hints.HintError, match="Grund"):
-        hints.accept(seeded, t.id, "geplant-vorbei", "  ", "Alex")
-    decision = hints.accept(seeded, t.id, "geplant-vorbei", "Termin wird nachgetragen", "Alex")
-    assert (decision.decision, decision.decided_by) == ("akzeptiert", "Alex")
+    # The reason is optional (WM-179): a blank one is stored empty.
+    decision = hints.accept(seeded, t.id, "geplant-vorbei", "  ", "Alex")
+    assert (decision.decision, decision.decided_by, decision.reason) == ("akzeptiert", "Alex", "")
     assert hints.sidebar_counts(seeded) == {"hints_high": 0, "hints_medium": 0}
     rows, total = hints.queue(seeded, hints.QueueFilter(status=hints.ACCEPTED_ONLY))
-    assert total == 1 and rows[0].decision.reason == "Termin wird nachgetragen"
+    assert total == 1 and rows[0].decision.reason == ""
     assert hints.queue(seeded, hints.QueueFilter())[1] == 0
     # The decision survives the nightly recomputation.
     hints.refresh_all(seeded, TODAY)
@@ -800,10 +799,6 @@ def test_pruefen_page_lists_proposals_corrections_and_hints(seeded, monkeypatch)
     assert "nie bestätigt" not in admin.get("/pruefen?von=2026-10-02").text
     assert "nie bestätigt" not in admin.get("/pruefen?regel=eintrag-wartet").text
 
-    refused = admin.post(
-        "/pruefen/akzeptieren", data={"termin": str(t.id), "regel": "geplant-vorbei", "grund": ""}
-    )
-    assert refused.status_code == 422 and "Bitte einen Grund angeben" in refused.text
     accepted = admin.post(
         "/pruefen/akzeptieren",
         data={"termin": str(t.id), "regel": "geplant-vorbei", "grund": "kommt in WM-110"},

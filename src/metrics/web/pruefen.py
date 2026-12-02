@@ -4,7 +4,7 @@
 page), proposed corrections of abgeschlossen Termine (WM-132: `POST /pruefen/korrektur/bestaetigen`
 applies one, `POST /pruefen/korrektur/ablehnen` rejects it with a reason; form field `vorschlag`)
 and the stored hints with filters `stufe`, `regel`, `kontext`, `von`, `bis` and `status` (offen,
-akzeptiert, alle). `POST /pruefen/akzeptieren` accepts a warning with a reason (`termin`, `regel`,
+akzeptiert, alle). `POST /pruefen/akzeptieren` accepts a warning, with an optional reason (`termin`, `regel`,
 `schluessel` for the finding, `grund`); blocking hints cannot be accepted. All are admin routes in
 `access.py`.
 """
