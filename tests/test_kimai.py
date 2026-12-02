@@ -302,6 +302,66 @@ def test_manual_assignment_before_email(team, fake):
     assert _people(db)["Mira Testfeld"].weekly_hours == 15
 
 
+def test_done_when_weekly_hours_set_by_hand_are_kept(team, fake, monkeypatch):
+    """WM-184: with "Wochenstunden von Hand" a Kimai run with another contract leaves the value and
+    writes no Verlauf row; without it, Kimai sets the value as before. The Team page and Mein
+    Bereich show where the hours come from."""
+    from tests.test_mine import _as
+
+    state, _ = fake
+    db = team
+    _run()
+    kim = _people(db)["Kim Beispiel"]
+    kim.weekly_hours, kim.weekly_hours_manual = Decimal(12), True
+    db.commit()
+    state.set_hours(1, 30.0)  # Kim is Kimai user 1
+
+    assert "weekly hours changed for 0, kept by hand 1;" in _run()
+    kim = _people(db)["Kim Beispiel"]
+    assert kim.weekly_hours == 12
+    by_kimai = sa.select(HistoryEntry).where(
+        HistoryEntry.table_name == "people",
+        HistoryEntry.row_id == kim.id,
+        HistoryEntry.field == "weekly_hours",
+        HistoryEntry.changed_by == kimai.ACTOR,
+    )
+    assert db.scalars(by_kimai).all() == []
+    (row,) = [r for r in workload.table(db, [kim], TODAY, 1) if r.person.id == kim.id]
+    assert (row.capacity, row.source) == (12, workload.BY_HAND)
+    client = _as(monkeypatch, "Kim", demo.LOGIN_SUBJECT)
+    assert "12 Std./Woche (von Hand)" in client.get(f"/team?datum={TODAY}").text
+    assert "Gemessen an deinen 12 Std. pro Woche (von Hand)" in client.get("/mein-bereich").text
+
+    # Without the flag the next run sets the contract value again, recorded by "kimai".
+    kim.weekly_hours_manual = False
+    db.commit()
+    assert "weekly hours changed for 1, kept by hand 0;" in _run()
+    kim = _people(db)["Kim Beispiel"]
+    assert kim.weekly_hours == 30
+    assert [(e.old_value, e.new_value) for e in db.scalars(by_kimai)] == [("12.00", "30.00")]
+    (row,) = [r for r in workload.table(db, [kim], TODAY, 1) if r.person.id == kim.id]
+    assert row.source == workload.FROM_KIMAI
+    assert "30 Std./Woche (aus Kimai)" in client.get(f"/team?datum={TODAY}").text
+    # Hours entered by hand without the flag (and never set by Kimai) show no source.
+    lea = _people(db)["Lea Muster"]
+    assert workload.hours_sources(db, [lea]) == {}
+
+
+def test_kimai_check_shows_the_weekly_hours_set_by_hand(team, fake, capsys, monkeypatch):
+    from metrics import cli
+
+    db = team
+    lea = _people(db)["Lea Muster"]
+    lea.weekly_hours, lea.weekly_hours_manual = Decimal(20), True
+    db.commit()
+    monkeypatch.setattr("sys.argv", ["metrics", "kimai-check", "--today", TODAY.isoformat()])
+    cli.main()
+    out = capsys.readouterr().out
+    assert "Wochenstunden von Hand (Kimai überschreibt sie nicht): 1" in out
+    assert "  Lea Muster: von Hand 20.00 Std./Woche, Kimai 30.00 Std./Woche" in out
+    assert _people(db)["Lea Muster"].weekly_hours == 20
+
+
 def test_a_failing_kimai_changes_nothing(team, fake, monkeypatch):
     db = team
     _run()

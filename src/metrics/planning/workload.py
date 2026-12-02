@@ -17,8 +17,9 @@ Every stage but Abgesagt counts: a held Termin of this week was still work.
 
 `loads` adds the estimates up per person and calendar week (lead and support apart); `table` is
 the Team page's table and Mein Bereich's bars, `capacity` the Person's weekly hours (from Kimai's
-working contract, WM-142; entered by hand for people without one). The hint "ueber-kapazitaet"
-(`metrics.hints`) reads the same sums.
+working contract, WM-142; entered by hand for people without one or, with the flag "von Hand",
+instead of it, WM-184) and `source` where they come from (`hours_sources`). The hint
+"ueber-kapazitaet" (`metrics.hints`) reads the same sums.
 
 Absences (WM-142): `absences` reads the absences from Kimai (`metrics.absences`) for the calendar
 lanes, "Wer ist frei?" and the table; only the viewer sees their own kind, everyone else "abwesend".
@@ -33,11 +34,12 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import Session, selectinload
 
 from metrics import absences as away
-from metrics import hints, lists
-from metrics.db import ABGESAGT, Appointment, Course, Person
+from metrics import hints, kimai, lists
+from metrics.db import ABGESAGT, Appointment, Course, HistoryEntry, Person
 from metrics.instance import WorkloadRule, get_instance
 from metrics.planning import workflow
 from metrics.planning.lanes import LEAD, SUPPORT
@@ -271,6 +273,7 @@ class Row:
 
     person: Person
     cells: list[Cell]
+    source: str | None = None  # where the weekly hours come from (`hours_sources`)
 
     @property
     def capacity(self) -> Decimal | None:
@@ -325,7 +328,35 @@ def table(
             }
             cell.absent = sorted(kinds)
         rows.append(Row(person, cells))
+    sources = hours_sources(session, [r.person for r in rows])
+    for r in rows:
+        r.source = sources.get(r.person.id)
     return rows
+
+
+BY_HAND = "von Hand"
+FROM_KIMAI = "aus Kimai"
+
+
+def hours_sources(session: Session, people: Iterable[Person]) -> dict[int, str]:
+    """person ID -> where the weekly hours come from (WM-184), for people with weekly hours:
+    `BY_HAND` with the flag "von Hand" (Kimai leaves them alone), `FROM_KIMAI` when the Kimai job
+    set the current value (the latest Verlauf row of the hours is by "kimai"); none otherwise."""
+    found = {p.id: BY_HAND for p in people if p.weekly_hours and p.weekly_hours_manual}
+    ids = [p.id for p in people if p.weekly_hours and not p.weekly_hours_manual]
+    if ids:
+        latest = (
+            select(HistoryEntry.row_id, HistoryEntry.changed_by)
+            .where(
+                HistoryEntry.table_name == Person.__tablename__,
+                HistoryEntry.field == "weekly_hours",
+                HistoryEntry.row_id.in_(ids),
+            )
+            .ext(distinct_on(HistoryEntry.row_id))
+            .order_by(HistoryEntry.row_id, HistoryEntry.changed_at.desc(), HistoryEntry.id.desc())
+        )
+        found |= {row_id: FROM_KIMAI for row_id, by in session.execute(latest) if by == kimai.ACTOR}
+    return found
 
 
 def _times(factor: Decimal) -> str:

@@ -200,6 +200,7 @@ def upcoming(session: Session, person: Person, today: dt.date) -> list[Appointme
 class Workload:
     weeks: list[team_load.Cell] = field(default_factory=list)
     capacity: Decimal | None = None  # weekly hours of the Person, if entered
+    source: str | None = None  # where they come from ("von Hand", "aus Kimai"; WM-184)
 
     @property
     def scale(self) -> Decimal:
@@ -225,4 +226,4 @@ def workload(session: Session, person: Person, today: dt.date, weeks: int = WEEK
         for r in team_load.table(session, [person], start, weeks, mine, person.id)
         if r.person.id == person.id
     ]
-    return Workload(row.cells, row.capacity)
+    return Workload(row.cells, row.capacity, row.source)

@@ -277,6 +277,8 @@ class Person(Base):
     # there only with a Termin. Set by an admin.
     core_team: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     weekly_hours: Mapped[Decimal | None] = mapped_column(Numeric(5, 2))
+    # Weekly hours set by hand (WM-184): the Kimai job leaves `weekly_hours` alone. Set by an admin.
+    weekly_hours_manual: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     # The login ("sub" of OpenID Connect) linked to this person by e-mail at its first login.
     login_subject: Mapped[str | None] = mapped_column(Text, unique=True)
     status: Mapped[str] = _status_column()

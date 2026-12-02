@@ -245,3 +245,26 @@ def test_former_members_are_folded_away(team_people, monkeypatch):
     assert "Nicht mehr im Team (1)" in folded and ">Max</a>" in folded and ">Kim</a>" not in folded
     max_id = team_people["Max"].id
     assert '<details class="former-people" open>' in admin.get(f"/stammdaten/personen?id={max_id}").text
+
+
+def test_admin_sets_weekly_hours_by_hand(team_people, seeded, monkeypatch):
+    """WM-184: the flag "Wochenstunden von Hand" next to the hours, recorded in the Verlauf."""
+    admin = _admin(monkeypatch)
+    lea = team_people["Lea"]
+    detail = admin.get(f"/stammdaten/personen?id={lea.id}").text
+    assert 'name="weekly_hours_manual"' in detail and "Wochenstunden von Hand (nicht aus Kimai)" in detail
+    assert "Kimai überschreibt den Wert dann nicht mehr" in detail
+    url = f"/stammdaten/personen/{lea.id}"
+    saved = admin.post(
+        url, data=_form(lea, weekly_hours="20", weekly_hours_manual="1"), follow_redirects=False
+    )
+    assert saved.status_code == 303
+    lea = _people(seeded)["Lea"]
+    assert (lea.weekly_hours, lea.weekly_hours_manual) == (20, True)
+    (row,) = _history(seeded, lea.id, "weekly_hours_manual")
+    assert (row.old_value, row.new_value, row.changed_by) == ("False", "True", auth.OFF_USER)
+    assert [r.new_value for r in _history(seeded, lea.id, "weekly_hours")] == ["20"]
+    # An unchecked box clears the flag, recorded the same way.
+    admin.post(url, data={k: v for k, v in _form(lea).items() if k != "weekly_hours_manual"})
+    assert _people(seeded)["Lea"].weekly_hours_manual is False
+    assert [r.new_value for r in _history(seeded, lea.id, "weekly_hours_manual")] == ["True", "False"]

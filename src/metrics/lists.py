@@ -627,7 +627,14 @@ FIELDS: dict[Kind, tuple[Field, ...]] = {
             "weekly_hours",
             "Wochenstunden",
             "number",
-            help="Kommt stündlich aus dem Arbeitsvertrag in Kimai, wenn Kimai ihn kennt",
+            help="Kommt stündlich aus dem Arbeitsvertrag in Kimai, wenn Kimai ihn kennt "
+            "und der Haken „von Hand“ fehlt",
+        ),
+        Field(
+            "weekly_hours_manual",
+            "Wochenstunden von Hand (nicht aus Kimai)",
+            "bool",
+            help="Kimai überschreibt den Wert dann nicht mehr; ohne Haken gilt der Arbeitsvertrag aus Kimai.",
         ),
     ),
     EQUIPMENT: (

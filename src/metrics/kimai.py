@@ -16,7 +16,11 @@ person it then
   `public_holiday_group` names it (`kimai_map.holiday_applies`). A holiday on a weekend is stored
   like any other. A holiday removed in Kimai is withdrawn, and comes back, as an absence does;
 - sets `people.weekly_hours` from the working contract when Kimai has one, with a Verlauf row
-  (changed by "kimai"); without a contract in Kimai the value entered by hand stays;
+  (changed by "kimai"); without a contract in Kimai the value entered by hand stays. A person whose
+  hours an admin set by hand (`people.weekly_hours_manual`, WM-184: Kimai is right for the
+  employment, but only part of it is for courses) keeps them, with no Verlauf row; such people are
+  counted in the job message ("kept by hand"). Once the flag is cleared, the next run sets the
+  contract value again;
 - recomputes the hints of the Termine on changed days and, after changed weekly hours, the
   person's Termine in planning from this week on ("abwesend", "ueber-kapazitaet").
 
@@ -30,7 +34,8 @@ Requests per run: the user list (it carries the e-mail), the public holidays (on
 has the preferences with the contract and the holiday group) and one absences request per matched
 person.
 
-`metrics kimai-check` (`check`) prints to the terminal: the matching with names and e-mails, name
+`metrics kimai-check` (`check`) prints to the terminal: the matching with names and e-mails, the
+people with weekly hours set by hand (the contract in Kimai next to the hand value), name
 suggestions for unmatched people (never applied), the preference names over all users with counts
 (never values) against those of the token's own user and its roles, and per Kimai user the status
 and count of the absences request, plus one try each without `user`, with date-only `begin`/`end`
@@ -251,6 +256,7 @@ class Result:
     holidays: Counts = field(default_factory=Counts)  # rows (holiday × person), WM-183
     holidays_in_window: int = 0  # public holidays in Kimai within the window
     hours_changed: int = 0
+    hours_by_hand: int = 0  # matched people whose weekly hours are set by hand (WM-184)
     rechecked: int = 0
 
     def counts(self, key: str) -> Counts:
@@ -263,7 +269,8 @@ class Result:
             f"{len(m.users_without)} Kimai users and {len(m.people_without)} active people without a match"
             + (f", {len(m.unknown_ids)} assigned Kimai IDs unknown" if m.unknown_ids else "")
             + f"; absences: {self.absences}; public holidays: {self.holidays_in_window} in the window, "
-            f"days {self.holidays}; weekly hours changed for {self.hours_changed}; "
+            f"days {self.holidays}; weekly hours changed for {self.hours_changed}, "
+            f"kept by hand {self.hours_by_hand}; "
             f"hints of {self.rechecked} Termine recomputed"
         )
 
@@ -334,6 +341,9 @@ def sync(session: Session, kimai: Client, today: dt.date, now: dt.datetime) -> R
 
     hours_people = set()
     for person, user, _ in matching.pairs:
+        if person.weekly_hours_manual:
+            result.hours_by_hand += 1
+            continue
         hours = km.weekly_hours(full[user[km.USER_ID]])
         if hours is None or (person.weekly_hours is not None and Decimal(person.weekly_hours) == hours):
             continue
@@ -466,6 +476,14 @@ def check(session: Session, kimai: Client, today: dt.date) -> list[str]:
         hours = km.weekly_hours(user)
         shown = f"{hours} Std./Woche" if hours is not None else "kein Arbeitsvertrag mit Stunden"
         lines.append(f"  {person.name} = {_who(user)} [{how}], {shown}")
+    by_hand = sorted(
+        ((p, u) for p, u, _ in matching.pairs if p.weekly_hours_manual), key=lambda x: x[0].name.casefold()
+    )
+    lines.append(f"Wochenstunden von Hand (Kimai überschreibt sie nicht): {len(by_hand)}")
+    for person, user in by_hand:
+        hours = km.weekly_hours(user)
+        contract = f"{hours} Std./Woche" if hours is not None else "kein Arbeitsvertrag mit Stunden"
+        lines.append(f"  {person.name}: von Hand {_by_hand(person)}, Kimai {contract}")
     lines.append(f"Aktive Personen ohne Kimai-Nutzer: {len(matching.people_without)}")
     lines += [f"  {p.name} ({p.email or 'ohne E-Mail'})" for p in matching.people_without]
     lines.append(f"Kimai-Nutzer ohne Person: {len(matching.users_without)}")
@@ -486,6 +504,10 @@ def check(session: Session, kimai: Client, today: dt.date) -> list[str]:
     lines += _absence_lines(kimai, users, today)
     lines.append(_holiday_line(kimai, users))
     return lines
+
+
+def _by_hand(person: Person) -> str:
+    return "leer" if person.weekly_hours is None else f"{person.weekly_hours} Std./Woche"
 
 
 def _holiday_line(kimai: Client, users: list[dict]) -> str:
