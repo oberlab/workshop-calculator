@@ -22,7 +22,9 @@ Levels and stages:
   the course page and admins on "Prüfen"): it then no longer counts but stays visible as accepted.
   A decision covers the one finding it was taken on (`finding_key`: the other Termin of a
   conflict, else the text), so a new finding of the same rule on the Termin is open again.
-- Abgesagt Termine get no hints. Abgeschlossen Termine (the legacy data and finally confirmed
+- Abgesagt Termine get no hints, and neither do excluded ones (WM-182, `Appointment.excluded`): their
+  stored hints go with the next `refresh` (`lists.set_excluded` refreshes them at once), and they are
+  nobody's same-day neighbour. Abgeschlossen Termine (the legacy data and finally confirmed
   ones) are locked and already counted: only the value checks apply to them, never the
   required-field, planning or list rules, and every finding there is Info and never blocking: a
   data-quality note to fix through a correction (WM-132) or to accept.
@@ -729,8 +731,9 @@ def likely_duplicate(t: Appointment, facts: Facts):
 
 
 def evaluate(t: Appointment, facts: Facts) -> list[Found]:
-    """Every rule that applies to the Termin's stage, with the levels of PLANUNG_REGELN.md."""
-    if t.stage == ABGESAGT:
+    """Every rule that applies to the Termin's stage, with the levels of PLANUNG_REGELN.md. Abgesagt
+    and excluded Termine (WM-182) get none."""
+    if t.stage == ABGESAGT or t.excluded:
         return []
     locked = t.stage == ABGESCHLOSSEN
     found = []
@@ -796,7 +799,8 @@ def facts_for(session: Session, appointments: list[Appointment], day: dt.date) -
     dates = {t.date for t in appointments if t.date} | {a.date for t in appointments for a in t.alternatives}
     same_day: dict[dt.date, list[Appointment]] = defaultdict(list)
     if dates:
-        for t in _load(session, Appointment.date.in_(dates) & (Appointment.stage != ABGESAGT)):
+        neighbours = Appointment.date.in_(dates) & (Appointment.stage != ABGESAGT) & ~Appointment.excluded
+        for t in _load(session, neighbours):
             same_day[t.date].append(t)
     numbers: dict[int, list[tuple[int, int, dt.date | None]]] = defaultdict(list)
     course_ids = {t.course_id for t in appointments}
@@ -834,7 +838,9 @@ def _week_hours(session: Session, appointments: list[Appointment]) -> dict[tuple
     if not people or not mondays:
         return {}
     weeks = or_(*(Appointment.date.between(m, m + dt.timedelta(days=6)) for m in mondays))
-    found = _load(session, weeks & (Appointment.stage != ABGESAGT) & _involving(people))
+    found = _load(
+        session, weeks & (Appointment.stage != ABGESAGT) & ~Appointment.excluded & _involving(people)
+    )
     return {key: cell.total for key, cell in workload.loads(found).items() if key[0] in people}
 
 
@@ -959,17 +965,19 @@ def _short_with(session: Session, ids: set[int]) -> set[int]:
 def refresh_all(session: Session, day: dt.date | None = None) -> list[Found]:
     """Recompute and store the hints of every Termin (the nightly job and `metrics hints`)."""
     appointments = _load(session, Appointment.id.is_not(None))
+    # Excluded Termine (WM-182) get no hints and are nobody's neighbour or hours.
+    counted = [t for t in appointments if not t.excluded]
     numbers: dict[int, list[tuple[int, int, dt.date | None]]] = defaultdict(list)
     for t in appointments:
         if t.number is not None and t.stage != ABGESAGT:
             numbers[t.course_id].append((t.number, t.id, t.date))
     facts = Facts(day or today(), defaultdict(list), _confirmed_names(session), _calendar_on(), dict(numbers))
-    for t in appointments:
+    for t in counted:
         if t.date and t.stage != ABGESAGT:
             facts.same_day[t.date].append(t)
     from metrics.planning import workload  # it reads `duration` from this module
 
-    facts.week_hours = {key: cell.total for key, cell in workload.loads(appointments).items()}
+    facts.week_hours = {key: cell.total for key, cell in workload.loads(counted).items()}
     dates = [t.date for t in appointments if t.date]
     if dates:
         facts.absent = absences.by_person(session, min(dates), max(dates))

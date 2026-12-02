@@ -58,6 +58,11 @@ When the calendar is written:
 Otherwise the check reads: it marks events as missing or outdated, stores the responses and lists
 future events without a Termin.
 
+Excluded Termine (WM-182, `Appointment.excluded`) are left out of all of it: no blocker, no entry, no
+update and no cancellation, neither by a save nor by the check. Events entered before the exclusion
+stay as they are in the calendars (never deleted, never cancelled automatically) and, being linked to a
+Termin, are not listed as events without a Termin either.
+
 The public calendar (`CALDAV_PUBLIC_URL`, same account; Alex, 2026-11-19, option a): a Termin with
 an event whose context is marked "Im öffentlichen Kalender" (e.g. Ferienprogramm) also gets a
 second event there, with only the format, time, place and the context's name: no organizer, no
@@ -778,6 +783,8 @@ def _log(session: Session, t: Appointment, by: str, reason: str, new: str | None
 
 def enter(session: Session, calendar: CalDavCalendar, t: Appointment, base: str, by: str) -> str:
     """ "In Kalender eintragen": create the event (or bring a known one up to date)."""
+    if t.excluded:
+        raise CalendarError("Ausgeschlossene Termine kommen nicht in den Kalender.")
     if t.stage not in IN_CALENDAR:
         raise CalendarError("Nur bestätigte Termine kommen in den Kalender.")
     if not (t.date and t.start_time and t.end_time):
@@ -808,7 +815,10 @@ def push(
 ) -> str | None:
     """`_push` for the internal event, then the mirrors (`sync_mirror`); returns what happened.
     `defer` (after a save on the pages): a blocker that would now invite people is left to the
-    next check run (`CAL_PENDING`), and so are the mirror events."""
+    next check run (`CAL_PENDING`), and so are the mirror events. An excluded Termin (WM-182) is
+    left alone: its event is neither written nor cancelled."""
+    if t.excluded:
+        return None
     note = _push(session, calendar, t, base, by, current, defer)
     mirrored = (
         _mirrors(session, t, by)
@@ -1085,7 +1095,7 @@ def block(
     today: dt.date | None = None,
 ) -> str | None:
     """Create the blocker of a Geplant Termin that has none (WM-136): no attendees, nobody mailed."""
-    if t.calendar_uid or not wants_blocker(t, today):
+    if t.calendar_uid or t.excluded or not wants_blocker(t, today):
         return None
     uid = new_uid(t)
     calendar.put(expected_event(t, base, None, uid=uid, blocker=True), create=True)
@@ -1242,6 +1252,7 @@ def check(session: Session, calendar: CalDavCalendar, today: dt.date, base: str 
             Appointment.calendar_uid.is_not(None),
             Appointment.stage.in_((GEPLANT, *IN_CALENDAR, ABGESAGT)),
             (Appointment.date >= today) | Appointment.date.is_(None),
+            ~Appointment.excluded,
         )
         .options(
             selectinload(Appointment.course).selectinload(Course.place),
@@ -1345,6 +1356,7 @@ def _enter_new(
         .where(
             Appointment.calendar_uid.is_(None),
             Appointment.date >= today,
+            ~Appointment.excluded,
             (Appointment.stage == GEPLANT)
             | (
                 (Appointment.stage == BESTAETIGT)

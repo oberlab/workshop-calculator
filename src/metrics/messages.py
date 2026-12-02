@@ -398,16 +398,21 @@ def weekly_text(monday: dt.date, figures: WeeklyFigures) -> str:
 # --- What is due --------------------------------------------------------------------------------
 
 
-def _load(stmt):
-    return stmt.options(
-        selectinload(Appointment.course).selectinload(Course.format),
-        selectinload(Appointment.course).selectinload(Course.context),
-        selectinload(Appointment.course).selectinload(Course.place),
-        selectinload(Appointment.lead),
-        selectinload(Appointment.support),
-        selectinload(Appointment.origins),
-        selectinload(Appointment.equipment),
-        selectinload(Appointment.alternatives),
+def _termine():
+    """The Termine messages may name, with what the texts read: never the excluded ones (WM-182)."""
+    return (
+        select(Appointment)
+        .where(~Appointment.excluded)
+        .options(
+            selectinload(Appointment.course).selectinload(Course.format),
+            selectinload(Appointment.course).selectinload(Course.context),
+            selectinload(Appointment.course).selectinload(Course.place),
+            selectinload(Appointment.lead),
+            selectinload(Appointment.support),
+            selectinload(Appointment.origins),
+            selectinload(Appointment.equipment),
+            selectinload(Appointment.alternatives),
+        )
     )
 
 
@@ -440,7 +445,7 @@ def after_course_today_due(session: Session, now: dt.datetime) -> list[Appointme
     """Today's Termine whose lead gets the same-day DM at local time `now` (WM-166)."""
     local = now.astimezone(LOCAL).replace(tzinfo=None)
     found = session.scalars(
-        _load(select(Appointment))
+        _termine()
         .where(
             Appointment.stage.in_(REMINDED),
             Appointment.date == local.date(),
@@ -461,7 +466,7 @@ def after_course_due(session: Session, today: dt.date) -> list[tuple[Appointment
     same-day DM went out (sent, or unclear: it may have arrived)."""
     earliest = today - dt.timedelta(days=max(AFTER_DAYS))
     found = session.scalars(
-        _load(select(Appointment))
+        _termine()
         .where(
             Appointment.stage.in_(REMINDED),
             Appointment.date >= earliest,
@@ -489,7 +494,7 @@ def confirm_reminders_due(session: Session, today: dt.date) -> list[tuple[Appoin
     until = today + dt.timedelta(days=max(CONFIRM_DAYS))
     in_range = AlternativeDate.date.between(today, until)
     found = session.scalars(
-        _load(select(Appointment))
+        _termine()
         .where(
             Appointment.stage == GEPLANT,
             Appointment.lead_id.is_not(None),
@@ -509,7 +514,7 @@ def reminders_due(session: Session, today: dt.date) -> list[tuple[Appointment, P
     """(Termin, person) for every person of the team of tomorrow's Bestätigt Termine."""
     tomorrow = today + dt.timedelta(days=1)
     found = session.scalars(
-        _load(select(Appointment))
+        _termine()
         .where(Appointment.stage.in_(REMINDED), Appointment.date == tomorrow)
         .order_by(Appointment.start_time.nulls_last(), Appointment.id)
     )
@@ -530,7 +535,7 @@ def weekly_figures(session: Session, today: dt.date) -> WeeklyFigures:
     sunday = monday_of(today) + dt.timedelta(days=6)
     termine = list(
         session.scalars(
-            _load(select(Appointment))
+            _termine()
             .where(
                 Appointment.stage.in_((GEPLANT, BESTAETIGT)),
                 Appointment.date >= today,

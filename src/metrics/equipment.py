@@ -158,7 +158,7 @@ def others_on(session: Session, day: dt.date, exclude_id: int | None) -> Needs:
     stmt = (
         select(AppointmentEquipment.equipment_id, func.sum(AppointmentEquipment.quantity))
         .join(Appointment, Appointment.id == AppointmentEquipment.appointment_id)
-        .where(Appointment.date == day, Appointment.stage != ABGESAGT)
+        .where(Appointment.date == day, Appointment.stage != ABGESAGT, ~Appointment.excluded)
         .group_by(AppointmentEquipment.equipment_id)
     )
     if exclude_id is not None:
@@ -172,7 +172,10 @@ def booked_between(session: Session, start: dt.date, end: dt.date) -> list[Appoi
     stmt = (
         select(Appointment)
         .where(
-            Appointment.date.between(start, end), Appointment.stage != ABGESAGT, Appointment.id.in_(needing)
+            Appointment.date.between(start, end),
+            Appointment.stage != ABGESAGT,
+            Appointment.id.in_(needing),
+            ~Appointment.excluded,
         )
         .options(
             selectinload(Appointment.course).selectinload(Course.format),

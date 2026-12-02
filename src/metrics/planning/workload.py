@@ -247,9 +247,12 @@ def load_stmt(stmt):
 
 
 def termine(session: Session, start: dt.date, end: dt.date) -> list[Appointment]:
-    """Every Termin from `start` to `end` but the Abgesagt ones."""
+    """Every Termin from `start` to `end` but the Abgesagt and the excluded ones (WM-182)."""
     stmt = select(Appointment).where(
-        Appointment.date >= start, Appointment.date <= end, Appointment.stage != ABGESAGT
+        Appointment.date >= start,
+        Appointment.date <= end,
+        Appointment.stage != ABGESAGT,
+        ~Appointment.excluded,
     )
     return list(session.scalars(load_stmt(stmt).order_by(Appointment.date, Appointment.id)))
 

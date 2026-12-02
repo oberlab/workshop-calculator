@@ -436,6 +436,6 @@ def waiting(session: Session) -> list[Waiting]:
     found = []
     for proposal in open_for(session, None):
         t = session.get(Appointment, proposal.target_id) if proposal.target_table == TABLE else None
-        if t is not None:
+        if t is not None and not t.excluded:  # WM-182: shown nowhere
             found.append(Waiting(proposal, t, workflow.title(t), changes(proposal)))
     return found

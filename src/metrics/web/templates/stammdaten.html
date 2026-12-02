@@ -39,7 +39,7 @@
       <tr>
         <td><a href="/stammdaten/{{ kind.slug }}?id={{ e.id }}{{ filter_query }}#eintrag"{% if detail and detail.entry.id == e.id %} aria-current="true"{% endif %}>{{ labels[e.id] }}</a></td>
         {% if kind.slug == "formate" %}<td>{% if e.category %}{{ lists.category_tag(e.category, category_colors.get(e.category)) }}{% endif %}</td>{% endif %}
-        <td>{{ lists.status_tag(e.status) }}</td>
+        <td>{{ lists.status_tag(e.status) }}{% if e.excluded %} {{ lists.excluded_tag() }}{% endif %}</td>
         <td>
           {% if describe[e.id] %}<span class="muted">{{ describe[e.id] }}</span>{% endif %}
           {% for problem in problems.get(e.id, []) %} {{ ui.hint_badge("medium", problem) }}{% endfor %}
@@ -74,8 +74,9 @@
   {% elif detail %}
   {% set e = detail.entry %}
   <section class="panel detail-pane" id="eintrag" aria-labelledby="eintrag-titel">
-    <div class="detail-head"><h2 id="eintrag-titel">{{ detail_label }}</h2>{{ lists.status_tag(e.status) }}</div>
+    <div class="detail-head"><h2 id="eintrag-titel">{{ detail_label }}</h2>{{ lists.status_tag(e.status) }}{% if e.excluded %} {{ lists.excluded_tag() }}{% endif %}</div>
     {% if error %}{{ ui.alert(error, "error") }}{% endif %}
+    {% if e.excluded %}{{ ui.alert(["Ausgeschlossen: zählt nirgends.", "Kurse und Termine mit diesem Eintrag erscheinen in keiner Kennzahl, Liste, im Kalender, in Hinweisen oder Nachrichten. Rückgängig mit „Wieder aufnehmen …“."], "warning") }}{% endif %}
     <p class="help">
       {% if kind.slug == "personen" %}In {{ detail.usage.appointments }} Terminen eingetragen{% elif kind.slug == "material" %}Eingeplant in {{ detail.usage.appointments }} Terminen von {{ detail.usage.courses }} Kursen{% else %}Verwendet in {{ detail.usage.courses }} Kursen mit {{ detail.usage.appointments }} Terminen{% endif %}, davon {{ detail.usage.final }} abgeschlossen.
     </p>
@@ -145,6 +146,36 @@
         {{ ui.field("Grund der Ablehnung", "reason", type="textarea", required=true, help="Die vorschlagende Person sieht ihn.") }}
         <div class="row">{{ ui.button("Ablehnen", type="submit", kind="danger") }}</div>
       </form>
+      {% endif %}
+      {% if exclusion %}
+      {% if e.excluded %}
+      <details class="exclusion">
+        <summary>Wieder aufnehmen …</summary>
+        <form method="post" action="/stammdaten/{{ kind.slug }}/{{ e.id }}/aufnehmen"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <p class="help">Die Termine mit diesem Eintrag zählen wieder und erscheinen wieder überall. Mit ausgeschlossene Einträge bleiben ausgeschlossen, bis sie einzeln wieder aufgenommen werden.</p>
+          {{ ui.field("Grund", "reason", type="textarea", required=true) }}
+          <div class="row">{{ ui.button("Wieder aufnehmen", type="submit", kind="secondary") }}</div>
+        </form>
+      </details>
+      {% else %}
+      <details class="exclusion danger">
+        <summary>Ausschließen …</summary>
+        <form method="post" action="/stammdaten/{{ kind.slug }}/{{ e.id }}/ausschliessen"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <p class="help">Alle Termine mit diesem {{ kind.singular }} zählen dann nirgends mehr und erscheinen nirgends mehr: Kennzahlen, Startseite, Auswertung, Tabelle, Kurse, Kalender, Team, Hinweise, Slack. Gelöscht wird nichts; „Wieder aufnehmen …“ macht es rückgängig. Bereits eingetragene Kalendertermine bleiben, wie sie sind.</p>
+          {% if exclusion.proposal %}
+          <fieldset class="exclusion-proposal">
+            <legend>Auch ausschließen?</legend>
+            <p class="help">Diese Einträge nutzen dann nur noch ausgeschlossene Termine. Angehakte werden mit ausgeschlossen, jeder mit eigenem Verlauf.</p>
+            {% for k, other, name, used in exclusion.proposal %}
+            <label class="check"><input type="checkbox" name="mit" value="{{ k.slug }}:{{ other.id }}"> {{ k.singular }} „{{ name }}“ <span class="muted">({{ used.courses }} {{ "Kurs" if used.courses == 1 else "Kurse" }})</span></label>
+            {% endfor %}
+          </fieldset>
+          {% endif %}
+          {{ ui.field("Grund", "reason", type="textarea", required=true, help="Steht im Verlauf, mit wer und wann.") }}
+          <div class="row">{{ ui.button("Ausschließen", type="submit", kind="danger") }}</div>
+        </form>
+      </details>
+      {% endif %}
       {% endif %}
     </section>
     {% endif %}

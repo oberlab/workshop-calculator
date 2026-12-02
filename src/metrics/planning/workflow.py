@@ -837,7 +837,7 @@ def busy_people(
     }
     stmt = (
         select(Appointment)
-        .where(Appointment.date == day, Appointment.stage.in_(OPEN_STAGES))
+        .where(Appointment.date == day, Appointment.stage.in_(OPEN_STAGES), ~Appointment.excluded)
         .order_by(Appointment.start_time.nulls_last(), Appointment.id)
     )
     for other in session.scalars(stmt):

@@ -74,7 +74,7 @@ AFTER = "/mein-bereich/nach-dem-kurs/{appointment_id}"
 
 def _termin(session, appointment_id: int) -> Appointment:
     t = session.get(Appointment, appointment_id)
-    if t is None:
+    if t is None or t.excluded:  # WM-182: shown nowhere
         raise HTTPException(404, "Termin nicht gefunden")
     return t
 

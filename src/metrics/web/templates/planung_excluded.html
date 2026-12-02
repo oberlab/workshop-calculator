@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+
+{# An excluded course (WM-182): admins only, read only. The team gets 404. #}
+{% block title %}{{ title }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/planung">Kurse</a>{% if course.place %} / {{ course.place.name }}{% endif %}</p>{% endblock %}
+{% block heading %}{{ title }} <span class="tag">Ausgeschlossen</span>{% endblock %}
+
+{% block content %}
+{{ ui.alert(["Ausgeschlossen: zählt nirgends.", "Der Kurs erscheint in keiner Kennzahl, Liste, im Kalender, in Hinweisen oder Nachrichten. Nur Admins sehen diese Seite; ändern lässt sich hier nichts."], "warning") }}
+
+<section class="panel">
+  <h2>Warum</h2>
+  <ul>
+    {% for kind, entry, name in reasons %}
+    <li>{{ kind.singular }} „<a href="/stammdaten/{{ kind.slug }}?status=ausgeschlossen&amp;id={{ entry.id }}#eintrag">{{ name }}</a>“ ist ausgeschlossen.</li>
+    {% endfor %}
+  </ul>
+  <p class="help">Rückgängig: beim Eintrag unter Stammdaten „Wieder aufnehmen …“ mit Grund.</p>
+</section>
+
+<section class="panel">
+  <h2>Termine {{ ui.count(termine|length) }}</h2>
+  {% call ui.table(["Nr.", "Datum", "Phase"], caption="Termine") %}
+  {% for a in termine %}
+  <tr><td class="mono">{{ a.number or "–" }}</td><td>{{ a.date|day }}</td><td>{{ ui.stage_pill(a.stage|stage_key, a.stage) }}</td></tr>
+  {% endfor %}
+  {% endcall %}
+</section>
+{% endblock %}

@@ -103,7 +103,9 @@ def tasks(session: Session, person: Person, today: dt.date) -> list[Task]:
     led = list(
         session.scalars(
             _load(select(Appointment)).where(
-                Appointment.lead_id == person.id, Appointment.stage.in_(workflow.OPEN_STAGES)
+                Appointment.lead_id == person.id,
+                Appointment.stage.in_(workflow.OPEN_STAGES),
+                ~Appointment.excluded,
             )
         )
     )
@@ -129,6 +131,7 @@ def tasks(session: Session, person: Person, today: dt.date) -> list[Task]:
             CalendarResponse.partstat == UNANSWERED,
             Appointment.stage.in_(workflow.OPEN_STAGES),
             Appointment.date >= today,
+            ~Appointment.excluded,
         )
     )
     for t in session.scalars(invited):
@@ -159,6 +162,7 @@ def task_count(session: Session, subject: str, today: dt.date) -> int:
             Appointment.lead_id == me,
             Appointment.stage.in_(workflow.OPEN_STAGES),
             (Appointment.stage == DURCHGEFUEHRT) | open_hint,
+            ~Appointment.excluded,
         )
         .scalar_subquery()
     )
@@ -171,6 +175,7 @@ def task_count(session: Session, subject: str, today: dt.date) -> int:
             CalendarResponse.partstat == UNANSWERED,
             Appointment.stage.in_(workflow.OPEN_STAGES),
             Appointment.date >= today,
+            ~Appointment.excluded,
         )
         .scalar_subquery()
     )
@@ -185,6 +190,7 @@ def upcoming(session: Session, person: Person, today: dt.date) -> list[Appointme
         Appointment.stage.in_(workflow.OPEN_STAGES),
         Appointment.date >= today,
         Appointment.date <= end,
+        ~Appointment.excluded,
     )
     order = (Appointment.date, Appointment.start_time.nulls_last(), Appointment.id)
     return list(session.scalars(stmt.order_by(*order).limit(UPCOMING_LIMIT)))
@@ -211,6 +217,7 @@ def workload(session: Session, person: Person, today: dt.date, weeks: int = WEEK
         Appointment.stage != ABGESAGT,
         Appointment.date >= start,
         Appointment.date <= end,
+        ~Appointment.excluded,
     )
     mine = list(session.scalars(team_load.load_stmt(stmt)))
     (row,) = [

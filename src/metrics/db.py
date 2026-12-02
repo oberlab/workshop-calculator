@@ -36,15 +36,26 @@ from sqlalchemy import (
     Text,
     Time,
     UniqueConstraint,
+    and_,
     case,
     create_engine,
     event,
     func,
     inspect,
+    or_,
+    select,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
-from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship, sessionmaker
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    Session,
+    aliased,
+    mapped_column,
+    relationship,
+    sessionmaker,
+)
 
 from metrics.config import get_settings
 
@@ -90,6 +101,12 @@ def _list_checks(table: str) -> tuple[CheckConstraint, CheckConstraint]:
     )
 
 
+def _excluded_column() -> Mapped[bool]:
+    """Ausgeschlossen (WM-182): the Termine using the entry count nowhere and are shown nowhere to the
+    team (`Appointment.excluded`). Set and lifted by an admin with a reason (`lists.set_excluded`)."""
+    return mapped_column(Boolean, default=False, server_default="false")
+
+
 def _created_at() -> Mapped[dt.datetime]:
     return mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -124,6 +141,7 @@ class Place(Base):
     # Extra hours per person on a Termin here (travel), for the workload estimate (WM-131).
     travel_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
     makerspace_calendar: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    excluded: Mapped[bool] = _excluded_column()
     status: Mapped[str] = _status_column()
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("places.id"))
     created_at: Mapped[dt.datetime] = _created_at()
@@ -148,6 +166,7 @@ class Context(Base):
     asks_municipalities: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     teacher_training: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     public_calendar: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    excluded: Mapped[bool] = _excluded_column()
     status: Mapped[str] = _status_column()
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("contexts.id"))
     created_at: Mapped[dt.datetime] = _created_at()
@@ -176,6 +195,7 @@ class Format(Base):
     duration_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
     overhead_hours: Mapped[Decimal | None] = mapped_column(Numeric(6, 2))
     continuous: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    excluded: Mapped[bool] = _excluded_column()
     status: Mapped[str] = _status_column()
     merged_into_id: Mapped[int | None] = mapped_column(ForeignKey("formats.id"))
     created_at: Mapped[dt.datetime] = _created_at()
@@ -399,6 +419,26 @@ class Course(Base):
     contact: Mapped[Contact | None] = relationship()
     appointments: Mapped[list["Appointment"]] = relationship(back_populates="course")
 
+    @hybrid_property
+    def excluded(self) -> bool:
+        """WM-182: the course's own Format, Kontext or Ort is excluded. Its Termine follow their
+        effective values (`Appointment.excluded`); the course page answers 404 to the team."""
+        return any(e is not None and e.excluded for e in (self.format, self.context, self.place))
+
+    @excluded.inplace.expression
+    @classmethod
+    def _excluded_expression(cls):
+        return or_(
+            *(
+                and_(column.is_not(None), column.in_(_excluded_ids(model)))
+                for column, model in (
+                    (cls.format_id, Format),
+                    (cls.context_id, Context),
+                    (cls.place_id, Place),
+                )
+            )
+        )
+
 
 appointment_support = Table(
     "appointment_support",
@@ -518,6 +558,19 @@ class Appointment(Base):
     def has_frozen_values(self) -> bool:
         return self.frozen_at is not None
 
+    @hybrid_property
+    def excluded(self) -> bool:
+        """WM-182, the one rule: a Termin is excluded when its effective Format, Kontext or Ort (the
+        kept values, else its course's) is excluded. An excluded Termin counts nowhere and is shown
+        nowhere to the team: no figures, lists, calendar, hints or messages. In SQL it needs nothing
+        joined (a subquery over aliases), so any query over Termine can add `~Appointment.excluded`."""
+        return any(e is not None and e.excluded for e in (self.format, self.context, self.place))
+
+    @excluded.inplace.expression
+    @classmethod
+    def _excluded_expression(cls):
+        return cls.id.in_(_excluded_appointment_ids())
+
     @property
     def format(self) -> Format | None:
         return self.frozen_format if self.has_frozen_values else self.course.format
@@ -529,6 +582,33 @@ class Appointment(Base):
     @property
     def place(self) -> Place | None:
         return self.frozen_place if self.has_frozen_values else self.course.place
+
+
+def _excluded_ids(model):
+    """SQL: the IDs of the excluded entries of a list (an alias, so it never correlates)."""
+    entry = aliased(model)
+    return select(entry.id).where(entry.excluded.is_(True))
+
+
+def _excluded_appointment_ids():
+    """SQL: the IDs of the excluded Termine (`Appointment.excluded`), on the effective values (WM-135)
+    over aliases of Termin and course, so it never correlates with the query that uses it."""
+    t, course = aliased(Appointment), aliased(Course)
+
+    def effective(name: str):
+        return case((t.frozen_at.is_not(None), getattr(t, f"frozen_{name}")), else_=getattr(course, name))
+
+    return (
+        select(t.id)
+        .join(course, course.id == t.course_id)
+        .where(
+            or_(
+                effective("format_id").in_(_excluded_ids(Format)),
+                effective("context_id").in_(_excluded_ids(Context)),
+                effective("place_id").in_(_excluded_ids(Place)),
+            )
+        )
+    )
 
 
 class AppointmentEquipment(Base):

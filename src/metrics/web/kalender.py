@@ -144,7 +144,7 @@ def calendar(request: Request):
                 "contexts": list(
                     session.scalars(
                         select(Context)
-                        .where(Context.status.in_(lists.ACTIVE_STATUSES))
+                        .where(Context.status.in_(lists.ACTIVE_STATUSES), Context.excluded.is_(False))
                         .order_by(Context.name)
                     )
                 ),
@@ -165,7 +165,7 @@ def termin_panel(appointment_id: int, request: Request):
     with get_sessionmaker()() as session:
         stmt = planning._load_appointments(select(Appointment).where(Appointment.id == appointment_id))
         t = session.scalars(stmt).first()
-        if t is None:
+        if t is None or t.excluded:  # WM-182
             raise HTTPException(404, "Termin nicht gefunden")
         return templates.TemplateResponse(
             request,

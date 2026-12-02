@@ -36,6 +36,10 @@
 
 All but the merge (admins) are Team routes (`access.py`); what a stage allows is checked in
 `metrics.planning.workflow`.
+
+Excluded Termine and courses (WM-182, `Appointment.excluded`, `Course.excluded`) are in no list and no
+filter choice; their course page is 404 for the team and for every action, and shows admins a read-only
+page with the reason ("Ausgeschlossen: zählt nirgends").
 """
 
 import base64
@@ -170,8 +174,8 @@ def open_hints(session: Session, ids: list[int]) -> dict[int, list[StoredHint]]:
 
 def _filtered(session: Session, params, me: Person | None):
     """The list's filters as a select of Termine (without the stage); context, place and category are
-    the Termin's own (WM-135: what it kept, else its course's)."""
-    stmt = select(Appointment).join(Course, Course.id == Appointment.course_id)
+    the Termin's own (WM-135: what it kept, else its course's). Excluded Termine (WM-182) never show."""
+    stmt = select(Appointment).join(Course, Course.id == Appointment.course_id).where(~Appointment.excluded)
     person = params.get("person") or ""
     person_id = (me.id if me else -1) if person == "ich" else _int(person)
     if person_id is not None:
@@ -227,10 +231,18 @@ def by_month(rows: list[Row]) -> list[tuple[str, list[Row]]]:
 def _choices(session: Session):
     return {
         "contexts": list(
-            session.scalars(select(Context).where(Context.status.in_(ACTIVE_STATUSES)).order_by(Context.name))
+            session.scalars(
+                select(Context)
+                .where(Context.status.in_(ACTIVE_STATUSES), Context.excluded.is_(False))
+                .order_by(Context.name)
+            )
         ),
         "places": list(
-            session.scalars(select(Place).where(Place.status.in_(ACTIVE_STATUSES)).order_by(Place.name))
+            session.scalars(
+                select(Place)
+                .where(Place.status.in_(ACTIVE_STATUSES), Place.excluded.is_(False))
+                .order_by(Place.name)
+            )
         ),
         "categories": lists.categories(session),
         "people": lists.choices(session, lists.PEOPLE),
@@ -322,7 +334,9 @@ def course_list(request: Request):
 # --- Course page ---------------------------------------------------------------------------------
 
 
-def _get_course(session: Session, course_id: int) -> Course:
+def _get_course(session: Session, course_id: int, request: Request | None = None) -> Course:
+    """The course with its Termine, or 404. An excluded course (WM-182) is 404 for everyone, except
+    that an admin may view it (`request` given: the GET of the course page) without any action."""
     course = session.scalars(
         select(Course)
         .where(Course.id == course_id)
@@ -334,9 +348,14 @@ def _get_course(session: Session, course_id: int) -> Course:
             selectinload(Course.appointments).selectinload(Appointment.equipment),
         )
     ).first()
-    if course is None:
+    if course is None or (course.excluded and not _admin_view(request)):
         raise HTTPException(404, "Kurs nicht gefunden")
     return course
+
+
+def _admin_view(request: Request | None) -> bool:
+    login = current_login(request) if request is not None else None
+    return login is not None and login.admin
 
 
 def _termine(course: Course) -> list[Appointment]:
@@ -687,10 +706,10 @@ async def create_course(request: Request):
 
 
 @router.get("/planung/termin/{appointment_id:int}")
-def show_appointment(appointment_id: int):
+def show_appointment(appointment_id: int, request: Request):
     with get_sessionmaker()() as session:
         t = session.get(Appointment, appointment_id)
-        if t is None:
+        if t is None or (t.excluded and not _admin_view(request)):
             raise HTTPException(404, "Termin nicht gefunden")
         return RedirectResponse(f"/planung/{t.course_id}?termin={t.id}", status_code=303)
 
@@ -708,9 +727,35 @@ def show_course(course_id: int, request: Request):
         # A course merged into another (WM-177) is deleted: its address leads to that course.
         if session.get(Course, course_id) is None and (into := series.merged_into(session, course_id)):
             return RedirectResponse(f"/planung/{into}", status_code=303)
-        course = _get_course(session, course_id)
+        course = _get_course(session, course_id, request)
+        if course.excluded:
+            return _excluded_page(request, course)
         t = _selected(course, wanted)
         return _course_page(request, session, course, t)
+
+
+def _excluded_page(request: Request, course: Course) -> HTMLResponse:
+    """An excluded course (WM-182), for admins only: what it is and why it counts nowhere, without
+    any action. Undone on the Stammdaten page of the excluded entry ("Wieder aufnehmen …")."""
+    reasons = [
+        (kind, entry)
+        for kind, entry in (
+            (lists.FORMATS, course.format),
+            (lists.CONTEXTS, course.context),
+            (lists.PLACES, course.place),
+        )
+        if entry is not None and entry.excluded
+    ]
+    return page(
+        request,
+        "planung_excluded.html",
+        {
+            "course": course,
+            "title": workflow.title_of_course(course),
+            "termine": _termine(course),
+            "reasons": [(kind, entry, lists.label(entry)) for kind, entry in reasons],
+        },
+    )
 
 
 def _back(t: Appointment, message: str) -> RedirectResponse:
@@ -850,7 +895,7 @@ async def merge_courses(course_id: int, request: Request):
     with get_sessionmaker()() as session:
         course = _get_course(session, course_id)
         t = _selected(course, termin_id)
-        sources = [c for i in sorted(chosen) if (c := session.get(Course, i)) is not None]
+        sources = [c for i in sorted(chosen) if (c := session.get(Course, i)) is not None and not c.excluded]
         if len(sources) != len(chosen):
             raise HTTPException(404, "Kurs nicht gefunden")
         try:

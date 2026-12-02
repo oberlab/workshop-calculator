@@ -8,6 +8,12 @@ saved by `POST /stammdaten/formate/<id>/material` under the format's own editing
 page is admin-only and has its own routes (`web/people.py`, which reuses the handlers here); the
 generic list routes refuse it, while the people picker stays open to the team.
 
+Excluding (WM-182, admins, Orte, Kontexte and Formate): `POST .../<id>/ausschliessen` with a reason
+and the ticked proposal (`mit`, `<liste>:<id>`: the Formate and Orte that would then be used only by
+excluded Termine, `lists.exclusion_proposal`), `POST .../<id>/aufnehmen` with a reason to take it back
+in. Excluded entries are hidden from every status filter but "Ausgeschlossen", which only admins get;
+the team cannot open them either.
+
 The place detail also lists its contact persons (WM-141, `metrics.contacts`): add
 (`POST /stammdaten/orte/<id>/kontakte`), change (`.../kontakte/<kontakt>`) and delete on request
 (`.../kontakte/<kontakt>/loeschen`, with a confirmation). Any team member may; contact data never goes
@@ -34,7 +40,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from metrics import charts, contacts, equipment, hints, lists
 from metrics.db import CONFIRMED, MERGED, PROPOSED, Contact, get_sessionmaker, split_name
 from metrics.instance import get_instance
-from metrics.web import sessions
+from metrics.web import public, sessions
 from metrics.web.common import TIMEZONE, current_login, page, templates
 
 router = APIRouter()
@@ -45,6 +51,7 @@ STATUS_FILTERS = {
     "bestätigt": "Bestätigt",
     "abgelehnt": "Abgelehnt",
     "zusammengeführt": "Zusammengeführt",
+    lists.EXCLUDED: "Ausgeschlossen",  # WM-182: admins only, Orte, Kontexte and Formate
     "alle": "Alle",
 }
 _FIELD = re.compile(r"[a-z][a-z0-9_]{0,39}")
@@ -54,6 +61,7 @@ FIELD_LABELS = {
     "merged_into_id": "Zusammengeführt in",
     "login_subject": "Anmeldung",
     "contact": "Kontaktperson",  # WM-141: the Verlauf names the event, never the values
+    "excluded": "Ausgeschlossen",  # WM-182
 } | {f.name: f.label for fields in lists.FIELDS.values() for f in fields}
 
 
@@ -86,8 +94,12 @@ def _who(request: Request) -> str:
     return current_login(request).user
 
 
-def _back(kind: lists.Kind, entry_id: int | None, message: str) -> RedirectResponse:
+def _back(
+    kind: lists.Kind, entry_id: int | None, message: str, status: str | None = None
+) -> RedirectResponse:
     target = f"/stammdaten/{kind.slug}?hinweis={quote(message)}"
+    if status:
+        target += f"&status={quote(status)}"
     if entry_id is not None:
         target += f"&id={entry_id}#eintrag"
     return RedirectResponse(target, status_code=303)
@@ -130,12 +142,13 @@ def _list_page(
     `values`, `errors`)."""
     params = request.query_params
     query = (params.get("q") or "").strip()[:100]
+    login = current_login(request)
+    status_filters = _status_filters(kind, login.admin)
     status = params.get("status") or "aktiv"
-    if status not in STATUS_FILTERS:
+    if status not in status_filters:
         status = "aktiv"
     gaps = kind is lists.PLACES and params.get("luecken") == "1"
     selected_id = selected_id or _int(params.get("id"))
-    login = current_login(request)
     instance = get_instance()
     with get_sessionmaker()() as session:
         types = lists.school_types(session)
@@ -148,6 +161,8 @@ def _list_page(
         used = lists.usage(session, kind)
         detail = None
         entry = lists.get(session, kind, selected_id) if selected_id else None
+        if entry is not None and getattr(entry, "excluded", False) and not login.admin:
+            entry = None  # WM-182: excluded entries are for admins
         if entry is not None:
             detail = Detail(
                 entry=entry,
@@ -168,6 +183,14 @@ def _list_page(
                 "rows": [(item, current.get(item.id)) for item in equipment.choices(session, current)],
                 "text": equipment.text(entry.equipment),
             }
+        exclusion = None  # WM-182: the admin's "Ausschließen …" / "Wieder aufnehmen …"
+        if detail is not None and login.admin and kind in lists.EXCLUDABLE and entry.status != MERGED:
+            proposal = []
+            if not entry.excluded:
+                for k, e in lists.exclusion_proposal(session, kind, entry):
+                    other_usage = lists.usage(session, k, [e.id]).get(e.id, lists.Usage())
+                    proposal.append((k, e, lists.label(e), other_usage))
+            exclusion = {"proposal": proposal}
         categories = lists.categories(session) if kind is lists.FORMATS else []
         status_counts = lists.counts_by_status(session, kind)
         proposed = lists.proposed_counts(session)
@@ -198,7 +221,7 @@ def _list_page(
                 if k is not lists.PEOPLE or login.admin
             ],
             "filter_counts": {
-                **{key: status_counts.get(key, 0) for key in STATUS_FILTERS},
+                **{key: status_counts.get(key, 0) for key in status_filters},
                 "aktiv": status_counts[PROPOSED] + status_counts[CONFIRMED],
                 "alle": sum(status_counts.values()),
             },
@@ -214,7 +237,8 @@ def _list_page(
             "problems": problems,
             "query": query,
             "status": status,
-            "status_filters": STATUS_FILTERS,
+            "status_filters": status_filters,
+            "exclusion": exclusion,
             "status_labels": lists.STATUS_LABELS,
             "gaps": gaps,
             "detail": detail,
@@ -256,6 +280,13 @@ def _list_page(
             context |= people.page_context(params, entries)
             context["filter_query"] += context.pop("filter_query_people")
         return page(request, "stammdaten.html", context, status_code=status_code)
+
+
+def _status_filters(kind: lists.Kind, admin: bool) -> dict[str, str]:
+    """The status filter's choices; "Ausgeschlossen" (WM-182) only for admins on the lists it has."""
+    if admin and kind in lists.EXCLUDABLE:
+        return STATUS_FILTERS
+    return {k: v for k, v in STATUS_FILTERS.items() if k != lists.EXCLUDED}
 
 
 def show(request: Request, kind: lists.Kind):
@@ -469,6 +500,63 @@ async def reject(kind: str, entry_id: int, request: Request):
     if in_use:
         message += f" Noch in {in_use} Kurs(en) eingetragen: dort ersetzen, sonst kein Abschluss."
     return _back(list_kind, entry_id, message)
+
+
+# --- Excluding an entry (WM-182) ---------------------------------------------------------------
+
+
+def _excludable(slug: str) -> lists.Kind:
+    kind = _kind(slug)
+    if kind not in lists.EXCLUDABLE:
+        raise HTTPException(404, "Unbekannte Liste")
+    return kind
+
+
+@router.post("/stammdaten/{kind}/{entry_id:int}/ausschliessen", response_class=HTMLResponse)
+async def exclude(kind: str, entry_id: int, request: Request):
+    """Admin: exclude an entry with a reason, and the proposed Formate and Orte ticked in `mit`
+    (`<liste>:<id>`, each with its own Verlauf row). Only what the proposal offers can be ticked."""
+    list_kind = _excludable(kind)
+    body = parse_qs((await request.body()).decode(errors="replace"), keep_blank_values=True)
+    reason = (body.get("reason") or [""])[-1]
+    ticked = set(body.get("mit", []))
+    by = _who(request)
+    try:
+        with get_sessionmaker()() as session, session.begin():
+            entry = _entry(session, list_kind, entry_id)
+            offered = lists.exclusion_proposal(session, list_kind, entry)
+            also = [(k, e) for k, e in offered if f"{k.slug}:{e.id}" in ticked]
+            lists.set_excluded(session, list_kind, entry, True, by, reason)
+            why = f"{reason.strip()} (zusammen mit {list_kind.singular} „{lists.label(entry)}“)"
+            for k, e in also:
+                lists.set_excluded(session, k, e, True, by, why)
+            ids = hints.appointments_using(session, list_kind, [entry.id])
+            for k, e in also:
+                ids |= hints.appointments_using(session, k, [e.id])
+            hints.refresh(session, ids)
+        public.clear_cache()  # the front page shows the new figures at once
+    except lists.ListError as error:
+        return _decision(request, list_kind, entry_id, error)
+    message = "Ausgeschlossen: zählt nirgends mehr."
+    if also:
+        message += f" Mit ausgeschlossen: {len(also)} weitere Einträge."
+    return _back(list_kind, entry_id, message, status=lists.EXCLUDED)
+
+
+@router.post("/stammdaten/{kind}/{entry_id:int}/aufnehmen", response_class=HTMLResponse)
+async def include(kind: str, entry_id: int, request: Request):
+    """Admin: take an excluded entry back in, with a reason; its Termine count again."""
+    list_kind = _excludable(kind)
+    form = await _form(request)
+    try:
+        with get_sessionmaker()() as session, session.begin():
+            entry = _entry(session, list_kind, entry_id)
+            lists.set_excluded(session, list_kind, entry, False, _who(request), form.get("reason"))
+            hints.refresh(session, hints.appointments_using(session, list_kind, [entry.id]))
+        public.clear_cache()
+    except lists.ListError as error:
+        return _decision(request, list_kind, entry_id, error)
+    return _back(list_kind, entry_id, "Wieder aufgenommen: zählt wieder.")
 
 
 # --- Picker ----------------------------------------------------------------------------------

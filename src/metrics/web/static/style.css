@@ -921,6 +921,12 @@ table.changes thead th { color: var(--text-muted); font-weight: 700; }
 .status-confirmed { color: var(--success-ink); background: var(--success-tint); }
 .status-rejected { color: var(--critical-ink); background: var(--critical-tint); }
 .status-merged { color: var(--text-muted); border-color: var(--line-control); }
+.status-excluded { color: var(--critical-ink); border-color: var(--critical-ink); border-style: dashed; }
+/* Excluding an entry (WM-182): the proposal of further entries to exclude with it. */
+details.exclusion summary { cursor: pointer; color: var(--link); }
+details.exclusion.danger summary { color: var(--critical-ink); }
+.exclusion-proposal { display: grid; gap: 6px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; }
+.exclusion-proposal legend { font-weight: 600; padding: 0 4px; }
 /* A format's category in its chart colour (theme.css sets --chart-color per .chart-color-<i>, WM-162). */
 .category-tag { background: color-mix(in srgb, var(--chart-color, var(--text)) 16%, var(--bg)); border-color: color-mix(in srgb, var(--chart-color, var(--text)) 70%, transparent); }
 

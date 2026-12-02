@@ -21,7 +21,7 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from metrics.db import (
@@ -101,6 +101,10 @@ EQUIPMENT = Kind(
     "einem Tag nicht für alle Termine, bekommen sie einen kritischen Hinweis.",
 )
 KINDS = {k.slug: k for k in (PLACES, CONTEXTS, FORMATS, EQUIPMENT, PEOPLE)}
+# The lists an admin may exclude entries of (WM-182, `set_excluded`).
+EXCLUDABLE = (PLACES, CONTEXTS, FORMATS)
+# The search filter for the excluded entries (the other filters leave them out).
+EXCLUDED = "ausgeschlossen"
 KIND_BY_MODEL = {k.model: k for k in KINDS.values()}
 
 STATUS_LABELS = {
@@ -165,13 +169,16 @@ def resolve(session: Session, entry):
 def search(session: Session, kind: Kind, query: str | None = None, status: str | None = None) -> list:
     """Entries matching the search text (name, and address, municipality, category, e-mail) and status.
 
-    status: one of the list statuses, "aktiv" (proposed or confirmed) or None for all.
+    status: one of the list statuses, "aktiv" (proposed or confirmed), `EXCLUDED` (the excluded
+    entries, WM-182) or None for all. The list statuses and "aktiv" leave the excluded entries out.
     """
     model = kind.model
     stmt = select(model)
+    if kind in EXCLUDABLE and status is not None:
+        stmt = stmt.where(model.excluded.is_(status == EXCLUDED))
     if status == "aktiv":
         stmt = stmt.where(model.status.in_(ACTIVE_STATUSES))
-    elif status:
+    elif status and status != EXCLUDED:
         stmt = stmt.where(model.status == status)
     if query := clean_name(query):
         pattern = f"%{query}%"
@@ -190,10 +197,12 @@ def choices(
     session: Session, kind: Kind, selected_id: int | None = None, *, former_people: bool = False
 ) -> list:
     """What a picker offers: the active entries (people: only active team members, or also former
-    ones with `former_people`, e.g. as a merge target), plus the selected entry whatever its
-    status, so a form never drops a value silently."""
+    ones with `former_people`, e.g. as a merge target) that are not excluded (WM-182), plus the
+    selected entry whatever its status, so a form never drops a value silently."""
     model = kind.model
     stmt = select(model).where(model.status.in_(ACTIVE_STATUSES))
+    if kind in EXCLUDABLE:  # excluded entries are never offered (WM-182)
+        stmt = stmt.where(model.excluded.is_(False))
     if kind is PEOPLE and not former_people:
         stmt = stmt.where(Person.active.is_(True))
     entries = {e.id: e for e in session.scalars(stmt)}
@@ -270,6 +279,10 @@ def _number(value: Decimal | float | None) -> str:
     return text.replace(".", ",")
 
 
+# A Termin's effective entry of each list (WM-135); in SQL with the course joined.
+EFFECTIVE = {PLACES: Appointment.place_id, CONTEXTS: Appointment.context_id, FORMATS: Appointment.format_id}
+
+
 @dataclass(frozen=True)
 class Usage:
     courses: int = 0
@@ -278,18 +291,23 @@ class Usage:
 
 
 def usage(session: Session, kind: Kind, ids: list[int] | None = None) -> dict[int, Usage]:
-    """How many courses and Termine use each entry (people: Termine as lead or support)."""
+    """How many courses and Termine use each entry (people: Termine as lead or support). Excluded
+    Termine (WM-182) count only for the excluded entry itself."""
     final = func.count().filter(Appointment.stage == "Abgeschlossen")
     if kind is PEOPLE:
         lead = select(
             Appointment.lead_id.label("pid"), Appointment.id, Appointment.course_id, Appointment.stage
+        ).where(~Appointment.excluded)
+        support = (
+            select(
+                appointment_support.c.person_id.label("pid"),
+                Appointment.id,
+                Appointment.course_id,
+                Appointment.stage,
+            )
+            .join(Appointment, Appointment.id == appointment_support.c.appointment_id)
+            .where(~Appointment.excluded)
         )
-        support = select(
-            appointment_support.c.person_id.label("pid"),
-            Appointment.id,
-            Appointment.course_id,
-            Appointment.stage,
-        ).join(Appointment, Appointment.id == appointment_support.c.appointment_id)
         both = lead.union(support).subquery()
         stmt = select(
             both.c.pid,
@@ -309,22 +327,27 @@ def usage(session: Session, kind: Kind, ids: list[int] | None = None) -> dict[in
                 final,
             )
             .join(Appointment, Appointment.id == AppointmentEquipment.appointment_id)
+            .where(~Appointment.excluded)
             .group_by(item)
         )
         if ids is not None:
             stmt = stmt.where(item.in_(ids))
     else:
         # The Termin's effective entry (WM-135); a course without Termine counts with its own.
-        column = {
-            PLACES: Appointment.place_id,
-            CONTEXTS: Appointment.context_id,
-            FORMATS: Appointment.format_id,
-        }[kind]
+        # Excluded Termine (WM-182) count only for an excluded entry (what the exclusion covers).
+        column = EFFECTIVE[kind]
         stmt = (
             select(column, func.count(func.distinct(Course.id)), func.count(Appointment.id), final)
             .select_from(Course)
             .outerjoin(Appointment, Appointment.course_id == Course.id)
-            .where(column.is_not(None))
+            .where(
+                column.is_not(None),
+                or_(
+                    Appointment.id.is_(None),
+                    ~Appointment.excluded,
+                    column.in_(select(kind.model.id).where(kind.model.excluded.is_(True))),
+                ),
+            )
             .group_by(column)
         )
         if ids is not None:
@@ -390,11 +413,16 @@ def proposed_counts(session: Session) -> dict[str, int]:
 
 
 def projects(session: Session) -> list[Project]:
-    """Project pages: active contexts with a page address, grouped by it, in the order they were added."""
+    """Project pages: active contexts with a page address that are not excluded (WM-182), grouped by
+    it, in the order they were added."""
     pages: dict[str, list[Context]] = {}
     stmt = (
         select(Context)
-        .where(Context.page_slug.is_not(None), Context.status.in_(ACTIVE_STATUSES))
+        .where(
+            Context.page_slug.is_not(None),
+            Context.status.in_(ACTIVE_STATUSES),
+            Context.excluded.is_(False),  # WM-182
+        )
         .order_by(Context.id)
     )
     for context in session.scalars(stmt):
@@ -1102,6 +1130,68 @@ def person_for_login(session: Session, subject: str) -> Person | None:
 
 
 def counts_by_status(session: Session, kind: Kind) -> dict[str, int]:
-    rows = session.execute(select(kind.model.status, func.count()).group_by(kind.model.status))
-    counts = defaultdict(int, dict(rows.all()))
-    return {status: counts[status] for status in STATUS_LABELS}
+    """Entries per status, the excluded ones (WM-182) apart under `EXCLUDED`."""
+    stmt = select(kind.model.status, func.count()).group_by(kind.model.status)
+    excluded = 0
+    if kind in EXCLUDABLE:
+        stmt = stmt.where(kind.model.excluded.is_(False))
+        excluded = session.scalar(
+            select(func.count()).select_from(kind.model).where(kind.model.excluded.is_(True))
+        )
+    counts = defaultdict(int, dict(session.execute(stmt).all()))
+    return {status: counts[status] for status in STATUS_LABELS} | {EXCLUDED: excluded}
+
+
+# --- Excluding an entry (WM-182) ---------------------------------------------------------------
+
+
+def set_excluded(session: Session, kind: Kind, entry, excluded: bool, by: str, reason: str | None) -> None:
+    """Admin: exclude an entry, or take it back in, with a reason (Verlauf: who, when, why). Nothing is
+    deleted: the Termine using it stay as they are and count again once it is taken back in. The
+    caller refreshes the hints of its Termine (`hints.appointments_using`)."""
+    if kind not in EXCLUDABLE:
+        raise ListError("Nur Orte, Kontexte und Formate können ausgeschlossen werden.")
+    if not clean_name(reason):
+        raise ListError("Bitte einen Grund angeben.")
+    if entry.excluded == excluded:
+        raise ListError("Ist schon ausgeschlossen." if excluded else "Ist nicht ausgeschlossen.")
+    yes_no = {True: "ja", False: "nein"}
+    _log(
+        session,
+        kind.model.__tablename__,
+        entry.id,
+        "excluded",
+        yes_no[entry.excluded],
+        yes_no[excluded],
+        by,
+        clean_name(reason),
+    )
+    entry.excluded = excluded
+    session.flush()
+
+
+def exclusion_proposal(session: Session, kind: Kind, entry) -> list[tuple[Kind, object]]:
+    """What to offer to exclude along with `entry`: the Formate and Orte (not excluded yet) whose every
+    Termin would then be excluded, by this entry or by one already excluded. Only a proposal: the
+    admin ticks what goes too; nothing is excluded automatically."""
+    gone = case((or_(Appointment.excluded, EFFECTIVE[kind] == entry.id), True), else_=False)
+    found = []
+    for other in (FORMATS, PLACES):
+        if other is kind:
+            continue
+        rows = (
+            select(EFFECTIVE[other].label("entry_id"), gone.label("gone"))
+            .select_from(Appointment)
+            .join(Course, Course.id == Appointment.course_id)
+            .subquery()
+        )
+        only = (
+            select(rows.c.entry_id)
+            .where(rows.c.entry_id.is_not(None))
+            .group_by(rows.c.entry_id)
+            .having(func.bool_and(rows.c.gone))
+        )
+        model = other.model
+        stmt = select(model).where(model.id.in_(only), model.excluded.is_(False))
+        found += [(other, e) for e in sorted(session.scalars(stmt), key=_sort_key)]
+    return found

@@ -120,7 +120,11 @@ def _queue_page(request: Request, *, error: str | None = None, status_code: int 
     with get_sessionmaker()() as session:
         rows, total = hints.queue(session, f, LIMIT)
         contexts = list(
-            session.scalars(select(Context).where(Context.status.in_(ACTIVE_STATUSES)).order_by(Context.name))
+            session.scalars(
+                select(Context)
+                .where(Context.status.in_(ACTIVE_STATUSES), Context.excluded.is_(False))
+                .order_by(Context.name)
+            )
         )
         by_rule = hints.counts_by_rule(session)
         orphans = list(session.scalars(select(CalendarOrphan).order_by(CalendarOrphan.starts_at)))

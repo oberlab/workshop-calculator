@@ -18,6 +18,8 @@ so a figure means the same everywhere.
 
 Format, context, place and class/age of a Termin are its effective values (WM-135): those it kept when
 its course changed after it was Abgeschlossen, else its course's (`joined`, `TARGET_GROUP`, ...).
+A Termin whose effective format, context or place is excluded (WM-182) counts in none of these
+figures: `joined` leaves it out, so every selection below does.
 
 The comparison period (`previous_period`) of a KPI tile has the same length and ends the day before
 the selected period starts: the previous school or calendar year for those presets, the 12 months
@@ -142,14 +144,21 @@ PLACE = Place.name
 MUNICIPALITY = Place.municipality
 
 
+# Excluded Termine (WM-182) count nowhere: here the rule of `db.Appointment.excluded` on the joined
+# (effective) format, context and place; the outer joins give NULL for a missing one.
+NOT_EXCLUDED = and_(Format.excluded.is_not(True), Context.excluded.is_not(True), Place.excluded.is_not(True))
+
+
 def joined(query):
-    """A query over Termine with their course and their (effective) format, context and place."""
+    """A query over Termine with their course and their (effective) format, context and place,
+    without the excluded Termine (WM-182)."""
     return (
         query.select_from(Appointment)
         .join(Course, Appointment.course_id == Course.id)
         .outerjoin(Format, Appointment.format_id == Format.id)
         .outerjoin(Context, Appointment.context_id == Context.id)
         .outerjoin(Place, Appointment.place_id == Place.id)
+        .where(NOT_EXCLUDED)
     )
 
 

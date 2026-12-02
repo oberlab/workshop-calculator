@@ -61,6 +61,9 @@ ADMIN_ROUTES = {
     "POST /stammdaten/{kind}/{entry_id:int}/bestaetigen",
     "POST /stammdaten/{kind}/{entry_id:int}/zusammenfuehren",
     "POST /stammdaten/{kind}/{entry_id:int}/ablehnen",
+    # Excluding an Ort, Kontext or Format from everything, and taking it back in (WM-182).
+    "POST /stammdaten/{kind}/{entry_id:int}/ausschliessen",
+    "POST /stammdaten/{kind}/{entry_id:int}/aufnehmen",
     # Prüfen: the queue and accepting a warning (WM-113).
     "GET /pruefen",
     "POST /pruefen/akzeptieren",

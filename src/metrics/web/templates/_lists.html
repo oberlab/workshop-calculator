@@ -9,6 +9,11 @@
 <span class="status-tag status-{{ classes.get(status, 'merged') }}">{{ names.get(status, status) }}</span>
 {%- endmacro %}
 
+{# An excluded entry (WM-182): counts nowhere. #}
+{% macro excluded_tag() -%}
+<span class="status-tag status-excluded">Ausgeschlossen</span>
+{%- endmacro %}
+
 {# A format's category as a tag in the colour its charts give it (WM-162); the text stays the text colour.
    slot: the index from Theme.chart_color_slots (none: neutral). #}
 {% macro category_tag(category, slot=none) -%}

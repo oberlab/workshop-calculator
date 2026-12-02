@@ -105,13 +105,14 @@ def move_past_appointments(now: datetime) -> str:
     """Termine in stage Bestätigt whose date has passed move to Durchgeführt.
 
     Geplant Termine with a past date stay where they are: the hint engine (WM-113) flags them,
-    a person decides. Each move is recorded in the Verlauf with the scheduler as actor.
+    a person decides. Each move is recorded in the Verlauf with the scheduler as actor. Excluded
+    Termine (WM-182) are left as they are.
     """
     today = now.astimezone(LOCAL).date()
     with get_sessionmaker()() as session, session.begin():
         appointments = session.scalars(
             select(Appointment)
-            .where(Appointment.stage == BESTAETIGT, Appointment.date < today)
+            .where(Appointment.stage == BESTAETIGT, Appointment.date < today, ~Appointment.excluded)
             .order_by(Appointment.id)
             .with_for_update()
         ).all()
