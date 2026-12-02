@@ -35,7 +35,7 @@
   <h2>Kontakt</h2>
   {% if k.own_form %}<form method="post" action="{{ k.save_url }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="termin" value="{{ k.termin }}">{% endif %}
   {% if not k.place %}
-  <p class="help">Kontaktpersonen gehören zu einem Ort: bitte zuerst oben einen Ort wählen und speichern.</p>
+  <p class="help">Kontaktpersonen gehören zu einem Ort: bitte zuerst oben einen Ort wählen.</p>
   {% else %}
   <div id="kontakt-karte">
     {% if k.chosen %}{{ card(k.chosen) }}{% if k.elsewhere %}<p class="help">Gehört zu einem anderen Ort.</p>{% endif %}
