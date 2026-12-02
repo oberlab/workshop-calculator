@@ -288,7 +288,7 @@
         {{ add_termine }}
         <div class="termine-single">
           <p>Einzeltermin · <span class="nowrap mono">{{ t.date|day if t.date else "ohne Datum" }}</span>{% if t.start_time %} · <span class="nowrap mono">{{ t.start_time.strftime("%H:%M") }}–{{ t.end_time.strftime("%H:%M") if t.end_time else "?" }}</span>{% endif %}</p>
-          {% if t.source != "app" and t.number and t.number > 1 %}<p class="help">Terminnummer {{ t.number }}, {{ "aus Slack" if t.source == "slack" else "aus den früheren Daten" }} übernommen; die anderen Termine der Reihe liegen in eigenen Kursen.</p>{% endif %}
+          {% if t.source != "app" and t.number and t.number > 1 %}<p class="help">Terminnummer {{ t.number }}, {{ "aus Slack" if t.source == "slack" else "aus den früheren Daten" }} übernommen; die anderen Termine der Reihe liegen in eigenen Kursen.{% if merge %} <a href="/planung/{{ course.id }}?termin={{ t.id }}&amp;zusammenfuehren=1#zusammenfuehren">Mit anderen Kursen zusammenführen …</a>{% endif %}</p>{% endif %}
         </div>
       </div>
       {% else %}
@@ -337,6 +337,34 @@
         </form>
       </details>
       {% endif %}
+      {% endif %}
+
+      {# Mit anderen Kursen zusammenführen (WM-177): admins only; a person picks the courses. #}
+      {% if merge %}
+      <details class="step merge" id="zusammenfuehren"{% if merge.open or errors %} open{% endif %}>
+        <summary>Mit anderen Kursen zusammenführen …</summary>
+        {% if merge.candidates %}
+        <form method="post" action="/planung/{{ course.id }}/zusammenfuehren"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="termin" value="{{ t.id }}">
+          <p class="help">Kurse mit gleichem Format, Kontext und Ort und Terminen bis {{ merge.weeks }} Wochen vor oder nach diesem Kurs. Ihre Termine kommen in diesen Kurs (Kurs {{ course.id }}), die leeren Kurse werden gelöscht (bleiben im Verlauf). Abgeschlossene Termine zählen weiter wie bisher; offene übernehmen die Angaben dieses Kurses.</p>
+          <ul class="merge-list">
+            {% for c in merge.candidates %}
+            <li>
+              <label class="check"><input type="checkbox" name="kurs" value="{{ c.course.id }}"> Kurs {{ c.course.id }} in diesen Kurs übernehmen</label>
+              <ul class="merge-termine">
+                {% for a in c.termine %}
+                <li><span class="mono">Nr. {{ a.number or "–" }}</span> · <span class="nowrap mono">{{ a.date|day if a.date else "ohne Datum" }}</span>{% if a.start_time %} · <span class="nowrap mono">{{ a.start_time.strftime("%H:%M") }}–{{ a.end_time.strftime("%H:%M") if a.end_time else "?" }}</span>{% endif %} · {{ ui.stage_pill(a.stage|stage_key, a.stage) }}{% if a.source != "app" %} <span class="muted small">{{ "aus Slack" if a.source == "slack" else "übernommen" }}</span>{% endif %} <a href="/planung/{{ c.course.id }}?termin={{ a.id }}" class="small">ansehen</a></li>
+                {% endfor %}
+              </ul>
+            </li>
+            {% endfor %}
+          </ul>
+          {{ ui.button("Ausgewählte Kurse zusammenführen", type="submit", kind="secondary") }}
+        </form>
+        {% else %}
+        <p class="help">Keine passenden Kurse: gesucht werden Kurse mit gleichem Format, Kontext und Ort und Terminen bis {{ merge.weeks }} Wochen vor oder nach diesem Kurs.</p>
+        {% endif %}
+      </details>
       {% endif %}
     </section>
 

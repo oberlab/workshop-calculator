@@ -863,6 +863,8 @@ details.danger summary { cursor: pointer; color: var(--critical-ink); }
 details.step summary { cursor: pointer; color: var(--link); }
 details.danger form, details.step form { display: grid; gap: 8px; margin-top: 8px; }
 details.step .btn { justify-self: start; }
+.merge-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.merge-termine { list-style: none; margin: 2px 0 0; padding: 0 0 0 26px; display: grid; gap: 2px; font-size: 0.85rem; }
 .problems { margin: 0; padding-left: 18px; font-size: 0.88rem; color: var(--critical-ink); }
 .problems.warn { color: var(--warning-ink); }
 .flag-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; font-size: 0.9rem; }

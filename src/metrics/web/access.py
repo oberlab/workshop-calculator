@@ -71,6 +71,8 @@ ADMIN_ROUTES = {
     # Prüfen: confirming or rejecting a proposed correction of an abgeschlossen Termin (WM-132).
     "POST /pruefen/korrektur/bestaetigen",
     "POST /pruefen/korrektur/ablehnen",
+    # Merging courses (WM-177): moves Termine between courses and deletes the emptied ones.
+    "POST /planung/{course_id:int}/zusammenfuehren",
     # Personen: the team overview, kept by hand (WM-105); the people picker stays Team.
     "GET /stammdaten/personen",
     "POST /stammdaten/personen",
