@@ -153,8 +153,14 @@ if (addForm) {
       for (const input of block.querySelectorAll("input")) input.disabled = !on;
     }
   }
+  // "Erster neuer Termin" follows the rhythm (last date + 7 or + 14 days) until someone edits it.
+  const first = addForm.querySelector('input[name="erster"]');
+  const nextDates = first ? [first.dataset.nextWoechentlich, first.dataset.nextZweiwoechentlich] : [];
   addForm.addEventListener("change", (event) => {
-    if (event.target.name === "rhythmus") updateRhythm();
+    if (event.target.name !== "rhythmus") return;
+    updateRhythm();
+    const next = { woechentlich: nextDates[0], zweiwoechentlich: nextDates[1] }[event.target.value];
+    if (next && nextDates.includes(first.value)) first.value = next;
   });
   addForm.addEventListener("click", (event) => {
     if (event.target.matches("[data-remove]")) event.target.closest(".alt-row").remove();

@@ -457,7 +457,13 @@ def course_context(
         "series": {
             "rhythms": [(key, text) for key, (text, _) in series.RHYTHMS.items()],
             "max": series.MAX_TERMINE,
-            "next": (last.date + dt.timedelta(days=7)) if last else None,
+            # "Erster neuer Termin" per rhythm: the last date plus one step (planning.js swaps them).
+            "next": {
+                key: (last.date + dt.timedelta(days=days)).isoformat()
+                for key, (_, days) in series.RHYTHMS.items()
+            }
+            if last
+            else {},
             "to_confirm": [a for a in termine if a.stage == GEPLANT],
             "to_enter": [
                 a

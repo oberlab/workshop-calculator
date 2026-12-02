@@ -252,7 +252,46 @@
 
     {% if not new %}
 
+    {# Termine (WM-175): one Termin is a single line with "+ Termine hinzufügen" in the heading;
+       from two on the table with the bulk actions. The add form is the same in both. #}
+    {% set add = add_form or {} %}
+    {% set add_termine %}
+    <details class="add-termine" id="termine-hinzufuegen"{% if add %} open{% endif %}>
+      <summary class="btn btn-secondary btn-sm">+ Termine hinzufügen</summary>
+      <form method="post" action="/planung/{{ course.id }}/termine" class="add-form" data-add-termine><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <input type="hidden" name="termin" value="{{ t.id }}">
+        <fieldset class="kinds">
+          <legend class="field-label">Wie</legend>
+          {% set chosen = (add.rhythmus or ["woechentlich"])[0] %}
+          {% for key, text in series.rhythms %}<label class="check"><input type="radio" name="rhythmus" value="{{ key }}"{% if chosen == key %} checked{% endif %}> {{ text }}</label>{% endfor %}
+          <label class="check"><input type="radio" name="rhythmus" value="daten"{% if chosen == "daten" %} checked{% endif %}> einzelne Daten</label>
+        </fieldset>
+        <div class="fields" data-rhythm="regular">
+          {{ ui.field("Erster neuer Termin", "erster", (add.erster or [series.next.get(chosen, "")])[0] or none, type="date", attrs={"data-next-woechentlich": series.next.woechentlich, "data-next-zweiwoechentlich": series.next.zweiwoechentlich}) }}
+          {{ ui.field("Anzahl neuer Termine", "anzahl", (add.anzahl or [""])[0] or none, type="number", attrs={"min": 1, "max": series.max}) }}
+        </div>
+        <div class="alternatives" data-rhythm="dates">
+          <span class="field-label">Daten</span>
+          {% for d in (add.datum or [""]) %}<span class="alt-row"><input type="date" name="datum" value="{{ d }}" aria-label="Datum"> <button type="button" class="link-button" data-remove>entfernen</button></span>{% endfor %}
+          {{ ui.button("+ Datum", kind="secondary", size="sm", attrs={"data-add-date": ""}) }}
+        </div>
+        <p class="help">Die neuen Termine starten in „Geplant“ mit Uhrzeit und Team dieses Termins ({% if t.start_time %}{{ t.start_time.strftime("%H:%M") }}–{{ t.end_time.strftime("%H:%M") if t.end_time else "?" }}{% else %}ohne Uhrzeit{% endif %}{% if t.lead %}, {{ t.lead.short_name }}{% endif %}). Ferien werden nicht übersprungen.</p>
+        {{ ui.button("Hinzufügen", type="submit") }}
+      </form>
+    </details>
+    {% endset %}
     <section class="panel">
+      {% if termine|length < 2 %}
+      {# Order on screen: heading and button, the line, then the open form (style.css). #}
+      <div class="panel-head termine-head">
+        <h2>Termine</h2>
+        {{ add_termine }}
+        <div class="termine-single">
+          <p>Einzeltermin · <span class="nowrap mono">{{ t.date|day if t.date else "ohne Datum" }}</span>{% if t.start_time %} · <span class="nowrap mono">{{ t.start_time.strftime("%H:%M") }}–{{ t.end_time.strftime("%H:%M") if t.end_time else "?" }}</span>{% endif %}</p>
+          {% if t.source != "app" and t.number and t.number > 1 %}<p class="help">Terminnummer {{ t.number }}, {{ "aus Slack" if t.source == "slack" else "aus den früheren Daten" }} übernommen; die anderen Termine der Reihe liegen in eigenen Kursen.</p>{% endif %}
+        </div>
+      </div>
+      {% else %}
       <h2>Termine {{ ui.count(termine|length) }}</h2>
       {% call ui.table(["Nr.", "Datum", "Zeit", "Team", "Phase", "TN", "Hinweis"], caption="Termine des Kurses") %}
       {% for a in termine %}{% set top = (hints_by_termin.get(a.id) or [none])[0] %}
@@ -267,34 +306,10 @@
       </tr>
       {% endfor %}
       {% endcall %}
-      <p class="help">Die Nummer zählt die Termine nach Datum, abgesagte nicht mit. Teilnehmende zählen beim ersten Termin.{% if kept_by_termin.values()|select|first %} „Eigene Angaben“: der Termin behält Eckdaten, die der Kurs inzwischen nicht mehr hat.{% endif %}</p>
+      <p class="help">Die Nummer zählt die Termine nach Datum, abgesagte nicht mit. {% if course.format and course.format.continuous %}Fortlaufendes Format: Teilnehmende zählen bei jedem Termin.{% else %}Teilnehmende zählen beim ersten Termin.{% endif %}{% if kept_by_termin.values()|select|first %} „Eigene Angaben“: der Termin behält Eckdaten, die der Kurs inzwischen nicht mehr hat.{% endif %}</p>
 
-      {% set add = add_form or {} %}
-      <details class="add-termine" id="termine-hinzufuegen"{% if add %} open{% endif %}>
-        <summary class="btn btn-secondary btn-sm">+ Termine hinzufügen</summary>
-        <form method="post" action="/planung/{{ course.id }}/termine" class="add-form" data-add-termine><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="termin" value="{{ t.id }}">
-          <fieldset class="kinds">
-            <legend class="field-label">Wie</legend>
-            {% set chosen = (add.rhythmus or ["woechentlich"])[0] %}
-            {% for key, text in series.rhythms %}<label class="check"><input type="radio" name="rhythmus" value="{{ key }}"{% if chosen == key %} checked{% endif %}> {{ text }}</label>{% endfor %}
-            <label class="check"><input type="radio" name="rhythmus" value="daten"{% if chosen == "daten" %} checked{% endif %}> einzelne Daten</label>
-          </fieldset>
-          <div class="fields" data-rhythm="regular">
-            {{ ui.field("Erster neuer Termin", "erster", (add.erster or [series.next.isoformat() if series.next else ""])[0] or none, type="date") }}
-            {{ ui.field("Anzahl neuer Termine", "anzahl", (add.anzahl or [""])[0] or none, type="number", attrs={"min": 1, "max": series.max}) }}
-          </div>
-          <div class="alternatives" data-rhythm="dates">
-            <span class="field-label">Daten</span>
-            {% for d in (add.datum or [""]) %}<span class="alt-row"><input type="date" name="datum" value="{{ d }}" aria-label="Datum"> <button type="button" class="link-button" data-remove>entfernen</button></span>{% endfor %}
-            {{ ui.button("+ Datum", kind="secondary", size="sm", attrs={"data-add-date": ""}) }}
-          </div>
-          <p class="help">Die neuen Termine starten in „Geplant“ mit Uhrzeit und Team dieses Termins ({% if t.start_time %}{{ t.start_time.strftime("%H:%M") }}–{{ t.end_time.strftime("%H:%M") if t.end_time else "?" }}{% else %}ohne Uhrzeit{% endif %}{% if t.lead %}, {{ t.lead.short_name }}{% endif %}). Ferien werden nicht übersprungen.</p>
-          {{ ui.button("Hinzufügen", type="submit") }}
-        </form>
-      </details>
+      {{ add_termine }}
 
-      {% if termine|length > 1 %}
       <h3 class="field-label">Alle Termine</h3>
       <div class="row bulk">
         <form method="post" action="/planung/{{ course.id }}/alle" class="action"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">

@@ -448,3 +448,56 @@ def test_deleting_the_first_termin_renumbers_the_rest(world):
     db.expire_all()
     course = db.get(Course, t.course_id)
     assert [x.number for x in _termine(course)] == [1, 2]
+
+
+def test_termine_panel_compact_for_one_termin_full_from_two(world, monkeypatch):
+    """WM-175: one Termin is one line with "+ Termine hinzufügen" in the heading; an imported Termin
+    with a later number says so; from two Termine the table; a continuous format's help text."""
+    from tests.test_lists import _team
+
+    db = world.db
+    day = today() + dt.timedelta(days=7)
+    t = workflow.create(db, world.basics(date=day.isoformat()), "Kim")
+    _page_world(world)
+    client = _team(monkeypatch)
+    url = f"/planung/{t.course_id}?termin={t.id}"
+
+    page = client.get(url).text
+    assert "Einzeltermin" in page and 'class="panel-head termine-head"' in page
+    assert "+ Termine hinzufügen" in page and "data-add-termine" in page
+    assert "Die Nummer zählt" not in page and "Alle bestätigen" not in page
+    assert "Terminnummer" not in page
+    # "Erster neuer Termin": last date + 7 by default, + 14 ready for "alle zwei Wochen".
+    weekly, biweekly = (day + dt.timedelta(days=7)).isoformat(), (day + dt.timedelta(days=14)).isoformat()
+    assert f'name="erster" value="{weekly}"' in page
+    assert f'data-next-woechentlich="{weekly}"' in page and f'data-next-zweiwoechentlich="{biweekly}"' in page
+
+    t.source, t.number = "slack", 3
+    db.commit()
+    page = client.get(url).text
+    assert (
+        "Terminnummer 3, aus Slack übernommen; die anderen Termine der Reihe liegen in eigenen Kursen."
+        in page
+    )
+    t.source = "baseline"
+    db.commit()
+    assert "Terminnummer 3, aus den früheren Daten übernommen" in client.get(url).text
+    t.source, t.number = "app", 1
+    db.commit()
+
+    _post(
+        client,
+        f"/planung/{t.course_id}/termine",
+        {"rhythmus": "woechentlich", "erster": weekly, "anzahl": "1"},
+    )
+    page = client.get(url).text
+    assert "Einzeltermin" not in page and "termine-head" not in page
+    assert "Alle bestätigen (2)" in page and "+ Termine hinzufügen" in page
+    assert "Teilnehmende zählen beim ersten Termin." in page
+    assert f'name="erster" value="{biweekly}"' in page  # now after the second Termin
+
+    world.format.continuous = True
+    db.commit()
+    page = client.get(url).text
+    assert "Teilnehmende zählen beim ersten Termin." not in page
+    assert "Fortlaufendes Format: Teilnehmende zählen bei jedem Termin." in page
