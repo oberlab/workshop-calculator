@@ -14,11 +14,54 @@
 </div>
 {%- endmacro %}
 
-{# The fields of a contact. fields: (name, label) pairs; values and errors by field name. #}
-{% macro fields(fields, values, errors) -%}
+{# The fields of a contact. fields: (name, label) pairs; values and errors by field name; prefix goes
+   before each input name (the new contact in the course form, WM-169). #}
+{% macro fields(fields, values, errors, prefix="") -%}
 <div class="fields">
   {% for name, label in fields %}
-  {{ ui.field(label, name, values.get(name), type={"email": "email", "phone": "tel"}.get(name, "text"), required=name == "name", error=errors.get(name), attrs={"autocomplete": "off", "maxlength": 254 if name == "email" else (40 if name == "phone" else 120)}) }}
+  {{ ui.field(label, prefix ~ name, values.get(name), type={"email": "email", "phone": "tel"}.get(name, "text"), required=name == "name", error=errors.get(name), attrs={"autocomplete": "off", "maxlength": 254 if name == "email" else (40 if name == "phone" else 120)}) }}
   {% endfor %}
 </div>
+{%- endmacro %}
+
+{# The Kontakt panel of the course page (WM-141, WM-169); k from `metrics.web.planning.contact_context`.
+   In an open stage it sits in the course form: the dropdown `kontakt` is saved with "Speichern". A new
+   Ort in the form reloads the panel (planning.js triggers "kontakt-ort"), a choice reloads the card.
+   "+ Neue Kontaktperson" adds the contact at the Ort in the background (htmx, as forms cannot nest)
+   and selects it; its fields are named "kontakt_neu_…", which saving the course ignores. Without the
+   course form (Abgeschlossen, Abgesagt) the panel is a small form of its own with "Speichern". #}
+{% macro course_panel(k, csrf_token) -%}
+<section class="panel" id="kontakt" data-place="{{ k.place.id if k.place else '' }}" hx-get="{{ k.url }}" hx-trigger="kontakt-ort" hx-include="[name=place_id], #kontakt-auswahl" hx-target="this" hx-swap="outerHTML">
+  <h2>Kontakt</h2>
+  {% if k.own_form %}<form method="post" action="{{ k.save_url }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="termin" value="{{ k.termin }}">{% endif %}
+  {% if not k.place %}
+  <p class="help">Kontaktpersonen gehören zu einem Ort: bitte zuerst oben einen Ort wählen und speichern.</p>
+  {% else %}
+  <div id="kontakt-karte">
+    {% if k.chosen %}{{ card(k.chosen) }}{% if k.elsewhere %}<p class="help">Gehört zu einem anderen Ort.</p>{% endif %}
+    {% else %}<p class="help">Noch keine Kontaktperson gewählt.</p>{% endif %}
+  </div>
+  <div class="row contact-actions">
+    <label class="field"><span>Kontaktperson von {{ k.place.name }}</span>
+      <select name="kontakt" id="kontakt-auswahl" hx-get="{{ k.url }}" hx-trigger="change" hx-include="[name=place_id]" hx-target="#kontakt-karte" hx-select="#kontakt-karte" hx-swap="outerHTML"{% if k.message %} autofocus{% endif %}>
+        <option value="">– keine –</option>
+        {% for c in k.choices %}<option value="{{ c.id }}"{% if k.chosen and c.id == k.chosen.id %} selected{% endif %}>{{ c.name }}{% if c.role %} ({{ c.role }}){% endif %}</option>{% endfor %}
+      </select>
+    </label>
+    {% if k.own_form %}{{ ui.button("Speichern", type="submit", kind="secondary", size="sm") }}{% endif %}
+  </div>
+  {% if k.message %}<p class="help" role="status">{{ k.message }}</p>{% endif %}
+  <details class="add-termine"{% if k.entered %} open{% endif %}>
+    <summary class="btn btn-secondary btn-sm">+ Neue Kontaktperson</summary>
+    <div class="add-form" id="kontakt-neu">
+      {% if k.error %}<p class="field-error" role="alert">{{ k.error }}</p>{% endif %}
+      {{ fields(k.fields, k.entered, k.errors, prefix=k.prefix) }}
+      <p class="help">Wird beim Ort {{ k.place.name }} gespeichert und hier ausgewählt; für den Kurs gilt sie nach „Speichern“. Nur was für die Planung nötig ist; auf Wunsch der Person unter Stammdaten löschen.</p>
+      <button type="button" class="btn btn-sm" data-contact-add hx-post="{{ k.new_url }}" hx-include="#kontakt-neu" hx-target="#kontakt" hx-swap="outerHTML">Anlegen und auswählen</button>
+    </div>
+  </details>
+  <p class="help"><a href="/stammdaten/orte?id={{ k.place.id }}#kontakte">Kontaktpersonen von {{ k.place.name }} verwalten</a></p>
+  {% endif %}
+  {% if k.own_form %}</form>{% endif %}
+</section>
 {%- endmacro %}

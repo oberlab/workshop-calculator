@@ -27,8 +27,9 @@ Rules (decisions of WM-90, `PLANUNG_REGELN.md`):
   Termine of the course are Abgeschlossen (Alex, 2026-11-17, WM-135): a change of format, context,
   place or class/age applies to the Termine that are not Abgeschlossen or Abgesagt; those keep the
   values they had (`courses.keep_values`), so the counted figures do not move.
-- The Kontaktperson of a course (WM-141) is chosen apart from this form (`metrics.contacts`); a new
-  place drops a contact of the old one.
+- The Kontaktperson of a course (WM-141) is a field of this form since WM-169 (`CONTACT`, empty for
+  none), chosen among the contacts of the course's place (`metrics.contacts`); a new place drops a
+  contact of the old one.
 - Only Bestätigt Termine can be cancelled (with a reason); only Geplant ones deleted, which the
   Verlauf keeps (the summary of the deleted Termin). Nothing else is ever deleted.
 
@@ -56,6 +57,7 @@ from metrics.db import (
     AlternativeDate,
     Appointment,
     AppointmentOrigin,
+    Contact,
     Context,
     Course,
     Format,
@@ -552,6 +554,7 @@ def save(session: Session, t: Appointment, form: Form, by: str, only: set[str] |
     course = t.course
     before_course, before = course_snapshot(course), appointment_snapshot(t)
     before_values = courses.course_values(course)
+    before_contact = course.contact_id
     old_format = course.format
     old_team = hints.team_of([t])  # someone taken off may lose a capacity hint elsewhere
     errors: list[str] = []
@@ -568,11 +571,35 @@ def save(session: Session, t: Appointment, form: Form, by: str, only: set[str] |
     changed += _record(session, "appointments", t.id, before, appointment_snapshot(t), by)
     if "place" in changed:
         contacts.drop_if_elsewhere(session, course, by)
+    if only is None and CONTACT in form:
+        _apply_contact(session, course, form, before_contact, by)
     if course.format is not old_format:
         _follow_format(session, course, old_format, by)
     courses.renumber(session, course, by)
     hints.refresh(session, [a.id for a in course.appointments], extra_people=old_team)
     return changed
+
+
+CONTACT = "kontakt"  # the Kontaktperson field of the course form (WM-169): a contact ID or empty
+
+
+def _apply_contact(session: Session, course: Course, form: Form, before: int | None, by: str) -> None:
+    """The Kontaktperson chosen in the course form; empty removes it. An unchanged choice changes
+    nothing, so a contact the new place no longer fits stays dropped (`contacts.drop_if_elsewhere`).
+    The Verlauf records the choice (`contacts.choose`), never the contact's values."""
+    raw = one(form, CONTACT)
+    wanted = int(raw) if raw.isdigit() else None
+    if raw and wanted is None:
+        raise FormError("Unbekannte Kontaktperson.")
+    if wanted == before:
+        return
+    contact = session.get(Contact, wanted) if wanted is not None else None
+    if wanted is not None and contact is None:
+        raise FormError("Die gewählte Kontaktperson gibt es nicht mehr.")
+    try:
+        contacts.choose(session, course, contact, by)
+    except contacts.ContactError as error:
+        raise FormError(str(error)) from error
 
 
 def _follow_format(session: Session, course: Course, old: Format | None, by: str) -> None:

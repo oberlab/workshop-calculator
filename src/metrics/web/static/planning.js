@@ -227,6 +227,25 @@ if (form && material) {
   }
 }
 
+// Kontakt (WM-169): the panel lists the contacts of the Ort now in the form. When the place picker
+// is swapped (after a choice or a new proposal) with another Ort, the panel reloads ("kontakt-ort",
+// see `_contacts.html`). Enter in the fields of a new contact adds it instead of saving the course.
+if (document.getElementById("kontakt")) {
+  const placeNow = () => form?.elements.place_id?.value || "";
+  let place = placeNow();
+  document.body.addEventListener("htmx:afterSwap", () => {
+    const panel = document.getElementById("kontakt");
+    if (!panel || !window.htmx || placeNow() === place) return;
+    place = placeNow();
+    window.htmx.trigger(panel, "kontakt-ort");
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || !event.target.name?.startsWith("kontakt_neu_")) return;
+    event.preventDefault();
+    event.target.closest("#kontakt-neu")?.querySelector("[data-contact-add]")?.click();
+  });
+}
+
 // Unsaved changes (WM-168): the course form is saved with "Speichern" only (one Verlauf entry,
 // hint run and calendar update per save). Every other form on the page and every link reload it, so
 // show when the form holds unsaved changes, ask before another form throws them away, and let the
@@ -241,7 +260,8 @@ if (form && form.querySelector(".form-actions")) {
   function state() {
     const entries = [];
     for (const [name, value] of new FormData(form)) {
-      if (!IGNORED.has(name)) entries.push(`${name}=${typeof value === "string" ? value : value.name}`);
+      // A new contact's fields (WM-169) are added on their own, not with "Speichern".
+      if (!IGNORED.has(name) && !name.startsWith("kontakt_neu_")) entries.push(`${name}=${typeof value === "string" ? value : value.name}`);
     }
     return entries.sort().join("&");
   }

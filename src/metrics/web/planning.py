@@ -15,9 +15,13 @@
 - `POST /planung/{course_id}/termine`: "Termine hinzufügen" (weekly, every two weeks, or dates).
 - `POST /planung/{course_id}/alle`: bulk actions over the course's Termine (`action`: `confirm`,
   `calendar`, `cancel`); the calendar gets one update per changed Termin.
-- `POST /planung/{course_id}/kontakt`: the Kontaktperson of the course (WM-141, `metrics.contacts`):
-  `action` `waehlen` (one of the place's contacts, `kontakt`), `neu` (add one to the place and choose
-  it) or `entfernen`. Contact data never goes into an address or the page message.
+- Kontaktperson of the course (WM-141, `metrics.contacts`): in an open stage it is the field `kontakt`
+  of the course form, saved with "Speichern" (WM-169). `GET /planung/{course_id}/kontakt` renders the
+  Kontakt panel for htmx (`place_id`: the Ort now in the form, `kontakt`: the current choice);
+  `POST .../kontakt/neu` adds a contact to that Ort (fields `kontakt_neu_<name>`) and answers with the
+  panel that has it selected; the course takes it with the next save. `POST .../kontakt` saves the
+  choice (`kontakt`, empty for none) where the course form is not shown (Abgeschlossen, Abgesagt).
+  Contact data never goes into an address or the page message.
 - `POST /planung/{course_id}/korrektur`: propose a correction of an Abgeschlossen Termin with a
   reason (WM-132, `metrics.planning.corrections`); it changes nothing until an admin confirms it.
 - `GET /planung/termin/{id}`: the course page of a Termin (links from hints and the calendar).
@@ -67,7 +71,7 @@ from metrics.planning import caldav, corrections, series, workflow, workload
 from metrics.planning.lanes import LEAD, SUPPORT
 from metrics.planning.workflow import FormError
 from metrics.web import security
-from metrics.web.common import MONTHS, TIMEZONE, current_login, page, public_base, today
+from metrics.web.common import MONTHS, TIMEZONE, current_login, page, public_base, templates, today
 from metrics.web.lists import picker_context
 
 router = APIRouter()
@@ -499,7 +503,7 @@ def course_context(
         "blocking": blocking,
         "warnings": warnings,
         "history": history,
-        "contact": contact_context(session, course) if not new else None,
+        "contact": contact_context(session, course, t) if not new else None,
         "labels": workflow.LABELS,
         "badge": hints.BADGE,
         "today": today(),
@@ -509,16 +513,50 @@ def course_context(
     }
 
 
-def contact_context(session: Session, course: Course, values=None, errors=None) -> dict:
-    """The Kontakt section: the chosen contact, the place's contacts and the form for a new one."""
-    place = contacts.place_of(session, course)
+SAVED = object()  # contact_context: the course's own place or contact
+
+
+def contact_context(
+    session: Session,
+    course: Course,
+    t: Appointment,
+    *,
+    place=SAVED,
+    selected=SAVED,
+    values: dict | None = None,
+    errors: dict | None = None,
+    error: str | None = None,
+    message: str | None = None,
+) -> dict:
+    """The Kontakt panel: the contacts of the place (by default the course's, else the Ort now in the
+    form), the selected one (by default the saved one) and the fields for a new one. A saved contact
+    of another place stays selectable while it is selected, so saving does not drop it unasked."""
+    own = contacts.place_of(session, course)
+    place = own if place is SAVED else place
+    choices = contacts.for_place(session, place)
+    selected = course.contact_id if selected is SAVED else selected
+    chosen = next((c for c in choices if c.id == selected), None)
+    if chosen is None and selected is not None and selected == course.contact_id and place is own:
+        chosen = course.contact
+        choices = [*choices, chosen]
+    base = f"/planung/{course.id}/kontakt"
     return {
         "place": place,
-        "chosen": course.contact,
-        "choices": contacts.for_place(session, place),
+        "chosen": chosen,
+        "elsewhere": chosen is not None and place is not None and chosen.place_id != place.id,
+        "choices": choices,
         "fields": contacts.FIELDS,
+        "prefix": NEW_CONTACT,
         "entered": values or {},
         "errors": errors or {},
+        "error": error,
+        "message": message,
+        # Without the course form (Abgeschlossen, Abgesagt) the panel is a small form of its own.
+        "own_form": t.stage not in workflow.OPEN_STAGES,
+        "url": f"{base}?termin={t.id}",
+        "new_url": f"{base}/neu?termin={t.id}",
+        "save_url": base,
+        "termin": t.id,
     }
 
 
@@ -650,14 +688,12 @@ def _refused(request, session, course_id: int, termin_id: int | None, error: For
             if workflow.WORKLOAD in allowed:
                 workflow._apply_workload(course, form, [])
             workflow._apply_appointment(session, t, form, allowed, [])
+        extra = {"unsaved": form is not None}
+        if form is not None and workflow.CONTACT in form:  # the entered choice, as the other fields
+            wanted = _int(workflow.one(form, workflow.CONTACT))
+            extra["contact"] = contact_context(session, course, t, selected=wanted)
         response = _course_page(
-            request,
-            session,
-            course,
-            t,
-            errors=error.messages,
-            status_code=400,
-            extra={"unsaved": form is not None},
+            request, session, course, t, errors=error.messages, status_code=400, extra=extra
         )
     session.rollback()
     return response
@@ -996,55 +1032,97 @@ async def accept_hint(course_id: int, request: Request):
         return _back(t, "Hinweis akzeptiert.")
 
 
-CONTACT_DONE = {
-    "waehlen": "Kontaktperson gewählt.",
-    "neu": "Kontaktperson angelegt und gewählt.",
-    "entfernen": "Kontaktperson entfernt.",
-}
+NEW_CONTACT = "kontakt_neu_"  # the fields of a new contact; saving the course form ignores them
+
+
+def _contact_panel(request: Request, k: dict) -> HTMLResponse:
+    """The Kontakt panel on its own, as htmx swaps it in."""
+    context = {"contact": k, "csrf_token": security.csrf_token(request)}
+    response = templates.TemplateResponse(request, "_kontakt.html", context)
+    security.remember_csrf_token(request, response)
+    return response
+
+
+def _form_place(session: Session, course: Course, value: str | None) -> Place | None:
+    """The Ort now in the course form (`place_id`, maybe not saved yet); without one the course's."""
+    if value is None:
+        return contacts.place_of(session, course)
+    place_id = _int(value)
+    return lists.resolve(session, session.get(Place, place_id)) if place_id else None
+
+
+@router.get("/planung/{course_id:int}/kontakt", response_class=HTMLResponse)
+def contact_panel(course_id: int, request: Request):
+    """The Kontakt panel for the Ort now in the form (WM-169): after a new Ort the place's contacts,
+    after a choice its card. Changes nothing."""
+    params = request.query_params
+    with get_sessionmaker()() as session:
+        course = _get_course(session, course_id)
+        t = _selected(course, _int(params.get("termin")))
+        place = _form_place(session, course, params.get("place_id"))
+        wanted = _int(params.get(workflow.CONTACT))
+        ids = {c.id for c in contacts.for_place(session, place)}
+        # The saved contact of another place stays selectable while the course's Ort is unchanged.
+        if place is not None and place is contacts.place_of(session, course) and course.contact_id:
+            ids.add(course.contact_id)
+        selected = wanted if wanted in ids else None
+        return _contact_panel(request, contact_context(session, course, t, place=place, selected=selected))
+
+
+@router.post("/planung/{course_id:int}/kontakt/neu", response_class=HTMLResponse)
+async def add_course_contact(course_id: int, request: Request):
+    """Add a contact to the Ort now in the form (WM-169) and answer with the panel that has it
+    selected; the course takes it with the next "Speichern". A refusal shows in the panel only, so
+    it answers 200 for htmx to swap it in."""
+    form = await _form(request)
+    by = _who(request)
+    with get_sessionmaker()() as session:
+        course = _get_course(session, course_id)
+        t = _selected(course, _int(request.query_params.get("termin")))
+        place = _form_place(session, course, form["place_id"][0] if "place_id" in form else None)
+        entered = {name: workflow.one(form, NEW_CONTACT + name) for name, _ in contacts.FIELDS}
+        values, errors = contacts.parse(entered)
+        if place is None or errors:  # without an Ort the panel shows its hint instead of the fields
+            k = contact_context(
+                session,
+                course,
+                t,
+                place=place,
+                selected=_int(workflow.one(form, workflow.CONTACT)),
+                values=entered,
+                errors=errors,
+                error="Bitte die markierten Angaben prüfen.",
+            )
+            return _contact_panel(request, k)
+        contact = contacts.add(session, place, values, by)
+        session.commit()
+        message = "Angelegt und ausgewählt; mit „Speichern“ wird sie für den Kurs übernommen."
+        return _contact_panel(
+            request, contact_context(session, course, t, place=place, selected=contact.id, message=message)
+        )
 
 
 @router.post("/planung/{course_id:int}/kontakt", response_class=HTMLResponse)
 async def course_contact(course_id: int, request: Request):
-    """Choose, add or remove the Kontaktperson of a course (WM-141). Works in every stage: the
-    contact is planning data and never counted."""
+    """Save the Kontaktperson (`kontakt`, empty for none) where the course form is not shown
+    (WM-141, WM-169). Works in every stage: the contact is planning data and never counted."""
     form = await _form(request)
-    action = workflow.one(form, "action")
     termin_id = _int(workflow.one(form, "termin"))
     by = _who(request)
-    if action not in CONTACT_DONE:
-        raise HTTPException(400, "Unbekannte Aktion")
     with get_sessionmaker()() as session:
         course = _get_course(session, course_id)
         t = _selected(course, termin_id)
-        values, errors = {}, {}
+        contact_id = _int(workflow.one(form, workflow.CONTACT))
+        contact = session.get(Contact, contact_id) if contact_id else None
         try:
-            if action == "waehlen":
-                contact_id = _int(workflow.one(form, "kontakt"))
-                contact = session.get(Contact, contact_id) if contact_id else None
-                if contact is None:
-                    raise contacts.ContactError("Bitte eine Kontaktperson wählen.")
-                contacts.choose(session, course, contact, by)
-            elif action == "neu":
-                place = contacts.place_of(session, course)
-                if place is None:
-                    raise contacts.ContactError("Bitte zuerst einen Ort wählen.")
-                values, errors = contacts.parse({k: workflow.one(form, k) for k, _ in contacts.FIELDS})
-                if errors:
-                    raise contacts.ContactError("Bitte die markierten Angaben prüfen.")
-                contacts.choose(session, course, contacts.add(session, place, values, by), by)
-            else:
-                contacts.choose(session, course, None, by)
+            if contact_id and contact is None:
+                raise contacts.ContactError("Die gewählte Kontaktperson gibt es nicht mehr.")
+            changed = contacts.choose(session, course, contact, by)
         except contacts.ContactError as error:
-            session.rollback()
-            course = _get_course(session, course_id)
-            t = _selected(course, termin_id)
-            shown = {k: workflow.one(form, k) for k, _ in contacts.FIELDS} if action == "neu" else None
-            extra = {"contact": contact_context(session, course, shown, errors), "contact_open": True}
-            return _course_page(
-                request, session, course, t, errors=[str(error)], status_code=400, extra=extra
-            )
+            return _refused(request, session, course_id, termin_id, FormError(str(error)))
         session.commit()
-        return _back(t, CONTACT_DONE[action])
+        done = "Kontaktperson gewählt." if contact else "Kontaktperson entfernt."
+        return _back(t, done if changed else "Nichts geändert.")
 
 
 @router.post("/planung/{course_id:int}/korrektur", response_class=HTMLResponse)

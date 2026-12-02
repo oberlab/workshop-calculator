@@ -68,36 +68,107 @@ def _history(db, table: str, row_id: int) -> list[HistoryEntry]:
     return list(db.scalars(stmt.order_by(HistoryEntry.id)))
 
 
+NEW = {f"kontakt_neu_{k}": v for k, v in BERGER.items()}  # the new-contact fields of the course form
+
+
 def test_a_contact_added_on_the_course_page_is_seen_by_the_lead(world, monkeypatch, caplog):
     w = world
     course = _course(w)
+    t = course.appointments[0]
     caplog.set_level(logging.DEBUG)
-    # Sam plans the course and adds the class teacher from the course page.
+    # Sam plans the course and adds the class teacher in the course form (htmx, WM-169).
     sam = _as(monkeypatch, "Sam", "kc-sam", **OIDC)
     page = sam.get(f"/planung/{course.id}").text
     assert 'id="kontakt"' in page and "Noch keine Kontaktperson gewählt." in page
-    response = sam.post(
-        f"/planung/{course.id}/kontakt",
-        data={"action": "neu", "termin": "", **BERGER},
-        follow_redirects=False,
+    start = page.index('id="course-form"')
+    form = page[start : page.index("</form>", start)]
+    assert 'id="kontakt"' in form and 'name="kontakt"' in form and "kontakt_neu_name" in form
+    added = sam.post(
+        f"/planung/{course.id}/kontakt/neu?termin={t.id}",
+        data={"place_id": w.school.id, "kontakt": "", **NEW},
+        headers={"HX-Request": "true"},
     )
-    assert response.status_code == 303
-    location = response.headers["location"]
-    assert location.startswith(f"/planung/{course.id}?") and not any(x in location for x in TRACES)
+    assert added.status_code == 200 and added.text.lstrip().startswith('<section class="panel" id="kontakt"')
+    db = w.db
+    db.expire_all()
+    contact = db.scalars(sa.select(Contact)).one()
+    assert contact.place_id == w.school.id
+    assert f'<option value="{contact.id}" selected>' in added.text and "Speichern" in added.text
+    # Selected, not yet chosen: the course takes it with "Speichern", with the other fields of the form
+    # (the new-contact fields that are still in the form are ignored).
+    assert db.get(Course, course.id).contact_id is None
+    data = w.basics(termin=t.id, kontakt=contact.id, note="Bitte Laptops") | {"kontakt_neu_name": ["X"]}
+    saved = sam.post(f"/planung/{course.id}", data=data, follow_redirects=False)
+    assert saved.status_code == 303 and not any(x in saved.headers["location"] for x in TRACES)
+    db.expire_all()
+    assert db.get(Course, course.id).contact_id == contact.id
+    assert db.get(Course, course.id).note == "Bitte Laptops"
+    assert db.scalar(sa.select(sa.func.count()).select_from(Contact)) == 1
     # Kim, the lead, opens the course and sees name, role, phone and e-mail.
     kim = _as(monkeypatch, "Kim", "kc-kim", first=False, **OIDC)
     html = kim.get(f"/planung/{course.id}").text
     assert "Frau Zettelberger" in html and "Klassenleitung" in html
     assert 'href="tel:0123987654"' in html and 'href="mailto:zettel@schule.example"' in html
-    db = w.db
-    db.expire_all()
-    contact = db.scalars(sa.select(Contact)).one()
-    assert contact.place_id == w.school.id and db.get(Course, course.id).contact_id == contact.id
     # The Verlauf says what happened, never the values.
     reasons = [h.reason for h in _history(db, "courses", course.id) if h.field is None]
     assert reasons[-1] == contacts.CHOSEN
+    assert [h.reason for h in _history(db, "contacts", contact.id)] == [contacts.ADDED]
     assert _rows_with(db, "Zettelberger") == {"contacts": 1}
     assert not any(x in caplog.text for x in TRACES)
+    # "keine" in the form and "Speichern" remove it, again with a Verlauf row.
+    data = w.basics(termin=t.id, kontakt="")
+    assert sam.post(f"/planung/{course.id}", data=data, follow_redirects=False).status_code == 303
+    db.expire_all()
+    assert db.get(Course, course.id).contact_id is None and db.get(Contact, contact.id) is not None
+    assert _history(db, "courses", course.id)[-1].reason == contacts.REMOVED
+    # A form without the field (the phone form, older pages) leaves the contact alone.
+    sam.post(f"/planung/{course.id}", data=w.basics(termin=t.id, kontakt=contact.id))
+    sam.post(f"/planung/{course.id}", data=w.basics(termin=t.id, note="Ohne Kontaktfeld"))
+    db.expire_all()
+    assert db.get(Course, course.id).contact_id == contact.id
+
+
+def test_the_contact_list_follows_the_ort_in_the_form(world, monkeypatch):
+    w = world
+    course = _course(w)
+    t = course.appointments[0]
+    mine = contacts.add(w.db, w.school, BERGER, "Test")
+    other = contacts.add(w.db, w.makerspace, {"name": "Herr Werkbank"}, "Test")
+    contacts.choose(w.db, course, mine, "Test")
+    w.db.commit()
+    client = _team(monkeypatch)
+    url = f"/planung/{course.id}/kontakt?termin={t.id}"
+    # Another Ort in the form (not saved): its contacts, nothing selected; nothing changes.
+    panel = client.get(f"{url}&place_id={w.makerspace.id}&kontakt={mine.id}").text
+    assert "Herr Werkbank" in panel and "Frau Zettelberger" not in panel
+    assert "Kontaktperson von Makerspace" in panel and "Noch keine Kontaktperson gewählt." in panel
+    # Back to the course's Ort: the chosen contact again; no Ort: the hint.
+    back = client.get(f"{url}&place_id={w.school.id}&kontakt={mine.id}").text
+    assert f'<option value="{mine.id}" selected>' in back and 'href="tel:0123987654"' in back
+    assert "bitte zuerst oben einen Ort wählen" in client.get(f"{url}&place_id=&kontakt=").text
+    w.db.expire_all()
+    assert w.db.get(Course, course.id).contact_id == mine.id
+    # A new contact goes to the Ort now in the form.
+    added = client.post(
+        f"/planung/{course.id}/kontakt/neu?termin={t.id}",
+        data={"place_id": w.makerspace.id, "kontakt_neu_name": "Frau Feile"},
+    )
+    assert added.status_code == 200 and "Herr Werkbank" in added.text
+    feile = w.db.scalars(sa.select(Contact).where(Contact.name == "Frau Feile")).one()
+    assert feile.place_id == w.makerspace.id
+    # Saving the new Ort with a contact of it: both in one go.
+    moved = dict(place_id=w.makerspace.id, class_kind="alter", child_age=10)
+    data = w.basics(termin=t.id, kontakt=other.id, **moved)
+    assert client.post(f"/planung/{course.id}", data=data, follow_redirects=False).status_code == 303
+    w.db.expire_all()
+    assert w.db.get(Course, course.id).contact_id == other.id
+    # A contact of another place is refused; the form shows the entered values again.
+    data = w.basics(termin=t.id, kontakt=mine.id, note="Notiz bleibt", **moved)
+    refused = client.post(f"/planung/{course.id}", data=data)
+    assert refused.status_code == 400 and "gehört nicht zum Ort" in refused.text
+    assert "Notiz bleibt" in refused.text
+    w.db.expire_all()
+    assert w.db.get(Course, course.id).contact_id == other.id
 
 
 def test_contacts_appear_nowhere_else(world, monkeypatch):
@@ -145,11 +216,14 @@ def test_contacts_need_a_login(world, monkeypatch):
     client = _client(monkeypatch)  # a browser without login
     for url in (
         f"/planung/{course.id}/kontakt",
+        f"/planung/{course.id}/kontakt/neu",
         f"/stammdaten/orte/{w.school.id}/kontakte",
         f"/stammdaten/orte/{w.school.id}/kontakte/1",
         f"/stammdaten/orte/{w.school.id}/kontakte/1/loeschen",
     ):
-        assert client.post(url, data={"action": "neu", **BERGER}).status_code == 401
+        assert client.post(url, data={**BERGER, **NEW}).status_code == 401
+    unknown = client.get(f"/planung/{course.id}/kontakt", follow_redirects=False)
+    assert unknown.status_code in (303, 401) and 'id="kontakt"' not in unknown.text
     assert w.db.scalar(sa.select(sa.func.count()).select_from(Contact)) == 0
 
 
@@ -264,7 +338,7 @@ def test_the_place_page_adds_changes_and_deletes_contacts(world, monkeypatch):
     # Chosen on the course page, then deleted on request at the place.
     chosen = client.post(
         f"/planung/{course.id}/kontakt",
-        data={"action": "waehlen", "kontakt": contact.id},
+        data={"kontakt": contact.id},
         follow_redirects=False,
     )
     assert chosen.status_code == 303
@@ -286,17 +360,34 @@ def test_the_course_page_without_place_and_with_errors(world, monkeypatch):
     course_id = int(re.search(r"/planung/(\d+)", response.headers["location"]).group(1))
     page = client.get(f"/planung/{course_id}").text
     assert "bitte zuerst oben einen Ort wählen" in page
-    refused = client.post(f"/planung/{course_id}/kontakt", data={"action": "neu", **BERGER})
-    assert refused.status_code == 400 and "Bitte zuerst einen Ort wählen." in refused.text
+    refused = client.post(f"/planung/{course_id}/kontakt/neu", data=NEW)
+    assert refused.status_code == 200 and "bitte zuerst oben einen Ort wählen" in refused.text
     course = _course(w)
-    bad = client.post(f"/planung/{course.id}/kontakt", data={"action": "neu", "name": "X", "email": "falsch"})
-    assert (
-        bad.status_code == 400
-        and "Keine gültige E-Mail-Adresse." in bad.text
-        and 'value="falsch"' in bad.text
+    bad = client.post(
+        f"/planung/{course.id}/kontakt/neu", data={"kontakt_neu_name": "X", "kontakt_neu_email": "falsch"}
     )
-    assert client.post(f"/planung/{course.id}/kontakt", data={"action": "loeschen"}).status_code == 400
-    removed = client.post(
-        f"/planung/{course.id}/kontakt", data={"action": "entfernen"}, follow_redirects=False
-    )
+    assert bad.status_code == 200 and "Keine gültige E-Mail-Adresse." in bad.text
+    assert 'value="falsch"' in bad.text and " open>" in bad.text
+    assert w.db.scalar(sa.select(sa.func.count()).select_from(Contact)) == 0
+    removed = client.post(f"/planung/{course.id}/kontakt", data={"kontakt": ""}, follow_redirects=False)
     assert removed.status_code == 303  # nothing chosen: nothing to remove, no harm
+    gone = client.post(f"/planung/{course.id}/kontakt", data={"kontakt": "999999"})
+    assert gone.status_code == 400 and "gibt es nicht mehr" in gone.text
+
+
+def test_without_the_course_form_the_panel_saves_itself(world, monkeypatch):
+    w = world
+    course = _course(w)
+    t = course.appointments[0]
+    t.stage = "Abgesagt"
+    contact = contacts.add(w.db, w.school, BERGER, "Test")
+    w.db.commit()
+    client = _team(monkeypatch)
+    page = client.get(f"/planung/{course.id}").text
+    panel = page[page.index('id="kontakt"') :]
+    assert f'action="/planung/{course.id}/kontakt"' in panel[: panel.index("</section>")]
+    data = {"kontakt": contact.id, "termin": t.id}
+    chosen = client.post(f"/planung/{course.id}/kontakt", data=data, follow_redirects=False)
+    assert chosen.status_code == 303
+    w.db.expire_all()
+    assert w.db.get(Course, course.id).contact_id == contact.id

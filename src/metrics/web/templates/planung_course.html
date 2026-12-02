@@ -223,6 +223,9 @@
       </section>
       {% endif %}
 
+      {# Kontakt (WM-141, WM-169): a field of the course form, saved with "Speichern". #}
+      {% if form_on and not new %}{{ contacts.course_panel(contact, csrf_token) }}{% endif %}
+
       {% if form_on %}
       {{ workload_panel(true) }}
 
@@ -242,49 +245,10 @@
     {% elif not form_on and not new %}{{ workload_panel(false) }}
     {% endif %}
 
+    {# Kontakt (WM-141): without the course form a small form of its own; else in the form above. #}
+    {% if not new and not form_on %}{{ contacts.course_panel(contact, csrf_token) }}{% endif %}
+
     {% if not new %}
-    {% set k = contact %}
-    <section class="panel" id="kontakt">
-      <h2>Kontakt</h2>
-      {% if k.chosen %}
-      {{ contacts.card(k.chosen) }}
-      {% if k.place and k.chosen.place_id != k.place.id %}<p class="help">Gehört zu einem anderen Ort.</p>{% endif %}
-      {% elif k.place %}
-      <p class="help">Noch keine Kontaktperson gewählt.</p>
-      {% endif %}
-      {% if not k.place %}
-      <p class="help">Kontaktpersonen gehören zu einem Ort: bitte zuerst oben einen Ort wählen und speichern.</p>
-      {% else %}
-      <div class="row contact-actions">
-        {% set others = k.choices|rejectattr("id", "equalto", k.chosen.id if k.chosen else none)|list %}
-        {% if others %}
-        <form method="post" action="/planung/{{ course.id }}/kontakt" class="row"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="action" value="waehlen"><input type="hidden" name="termin" value="{{ t.id }}">
-          <label class="field"><span>{{ "Andere Kontaktperson" if k.chosen else "Kontaktperson" }} von {{ k.place.name }}</span>
-            <select name="kontakt">{% for c in others %}<option value="{{ c.id }}">{{ c.name }}{% if c.role %} ({{ c.role }}){% endif %}</option>{% endfor %}</select>
-          </label>
-          {{ ui.button("Wählen", type="submit", kind="secondary", size="sm") }}
-        </form>
-        {% endif %}
-        {% if k.chosen %}
-        <form method="post" action="/planung/{{ course.id }}/kontakt" class="action"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="action" value="entfernen"><input type="hidden" name="termin" value="{{ t.id }}">
-          {{ ui.button("Vom Kurs entfernen", type="submit", kind="quiet", size="sm") }}
-        </form>
-        {% endif %}
-      </div>
-      <details class="add-termine"{% if k.entered %} open{% endif %}>
-        <summary class="btn btn-secondary btn-sm">+ Neue Kontaktperson</summary>
-        <form method="post" action="/planung/{{ course.id }}/kontakt" class="add-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <input type="hidden" name="action" value="neu"><input type="hidden" name="termin" value="{{ t.id }}">
-          {{ contacts.fields(k.fields, k.entered, k.errors) }}
-          <p class="help">Wird beim Ort {{ k.place.name }} gespeichert und für diesen Kurs gewählt. Nur was für die Planung nötig ist; auf Wunsch der Person unter Stammdaten löschen.</p>
-          {{ ui.button("Anlegen und wählen", type="submit") }}
-        </form>
-      </details>
-      <p class="help"><a href="/stammdaten/orte?id={{ k.place.id }}#kontakte">Kontaktpersonen von {{ k.place.name }} verwalten</a></p>
-      {% endif %}
-    </section>
 
     <section class="panel">
       <h2>Termine {{ ui.count(termine|length) }}</h2>

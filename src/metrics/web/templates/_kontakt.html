@@ -1,0 +1,3 @@
+{# The Kontakt panel on its own, as htmx swaps it in (GET /planung/<id>/kontakt, POST .../kontakt/neu). #}
+{% import "_contacts.html" as contacts %}
+{{ contacts.course_panel(contact, csrf_token) }}
