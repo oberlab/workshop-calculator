@@ -376,7 +376,7 @@
         <p class="help">{{ d.refusal }}</p>
         {% else %}
         {% if termine|length > 1 %}
-        <form method="post" action="/planung/{{ course.id }}/loeschen"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <form method="post" action="/planung/{{ course.id }}/loeschen">{{ form_fields(csrf_token) }}
           <input type="hidden" name="termin" value="{{ t.id }}">
           <p class="help">Auswählen: {% for key, text in d.presets %}{% if key in ("spaeter", "frueher") and not d.doubled %}{% else %}<a href="/planung/{{ course.id }}?termin={{ t.id }}&amp;auswahl={{ key }}#loeschen">{{ text }}</a>{{ " · " if not loop.last }}{% endif %}{% endfor %}</p>
           {% call ui.table(["", "Nr.", "Datum", "Zeit", "Phase", "TN", "Angelegt"], caption="Termine zum Löschen auswählen") %}
@@ -398,7 +398,7 @@
         {% endif %}
         {% if d.refusal %}<p class="help">{{ d.refusal }}</p>
         {% else %}
-        <form method="post" action="/planung/{{ course.id }}/loeschen" class="action"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <form method="post" action="/planung/{{ course.id }}/loeschen" class="action">{{ form_fields(csrf_token) }}
           <input type="hidden" name="termin" value="{{ t.id }}"><input type="hidden" name="alle" value="1">
           {{ ui.button("Kurs löschen …", type="submit", kind="danger", size="sm") }}
         </form>

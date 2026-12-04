@@ -37,7 +37,7 @@
 </section>
 
 <section class="panel">
-  <form method="post" action="/planung/{{ course.id }}/loeschen"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <form method="post" action="/planung/{{ course.id }}/loeschen">{{ form_fields(csrf_token) }}
     {% if termin %}<input type="hidden" name="termin" value="{{ termin }}">{% endif %}
     {% if whole %}<input type="hidden" name="alle" value="1">{% endif %}
     {% for a in o.termine %}<input type="hidden" name="loeschen" value="{{ a.id }}">{% endfor %}
