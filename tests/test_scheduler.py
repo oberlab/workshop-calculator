@@ -213,6 +213,7 @@ def test_healthz_reports_failed_and_overdue_jobs(db):
         "stage-moves": {"state": "overdue", "last_ok": None},
         "backup": {"state": "overdue", "last_ok": None},
         "login-sessions": {"state": "overdue", "last_ok": None},
+        "form-tokens": {"state": "overdue", "last_ok": None},
         "hints": {"state": "overdue", "last_ok": None},
         "slack-after-course": {"state": "overdue", "last_ok": None},
         "slack-after-course-today": {"state": "overdue", "last_ok": None},
@@ -227,6 +228,7 @@ def test_healthz_reports_failed_and_overdue_jobs(db):
     record(db, "hints", now - timedelta(hours=2), True)
     record(db, "backup", now - timedelta(hours=3), True)
     record(db, "login-sessions", now - timedelta(hours=3), True)
+    record(db, "form-tokens", now - timedelta(hours=3), True)
     record(db, "calendar", now - timedelta(minutes=10), True)
     record(db, "slack-after-course-today", now - timedelta(minutes=10), True)
     record(db, "kimai", now - timedelta(minutes=30), True)
@@ -238,6 +240,7 @@ def test_healthz_reports_failed_and_overdue_jobs(db):
         "stage-moves": "ok",
         "backup": "ok",
         "login-sessions": "ok",
+        "form-tokens": "ok",
         "hints": "ok",
         "slack-after-course": "ok",
         "slack-after-course-today": "ok",
@@ -263,3 +266,20 @@ def test_a_daily_job_is_overdue_after_26_hours(db, age, state):
     now = datetime.now(UTC)
     record(db, "stage-moves", now - age, True)
     assert scheduler.job_status(db, now)["stage-moves"]["state"] == state
+
+
+def test_form_tokens_are_kept_30_days(db):
+    from metrics.db import FormToken
+    from metrics.scheduler import prune_form_tokens
+
+    now = datetime.now(UTC)
+    db.add_all(
+        [
+            FormToken(token="o" * 32, path="/planung/neu", status=303, created_at=now - timedelta(days=31)),
+            FormToken(token="n" * 32, path="/planung/neu", status=303, created_at=now - timedelta(days=29)),
+        ]
+    )
+    db.commit()
+    assert prune_form_tokens(now) == "1 sent-form tokens older than 30 days deleted"
+    db.expire_all()
+    assert [t.token for t in db.query(FormToken)] == ["n" * 32]

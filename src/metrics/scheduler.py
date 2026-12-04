@@ -28,13 +28,21 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from metrics import backup as backups
 from metrics import hints, logins
 from metrics.config import get_settings
-from metrics.db import BESTAETIGT, DURCHGEFUEHRT, Appointment, HistoryEntry, JobRun, get_sessionmaker
+from metrics.db import (
+    BESTAETIGT,
+    DURCHGEFUEHRT,
+    Appointment,
+    FormToken,
+    HistoryEntry,
+    JobRun,
+    get_sessionmaker,
+)
 
 log = logging.getLogger(__name__)
 
@@ -149,6 +157,17 @@ def prune_login_sessions(now: datetime) -> str:
     return f"{logins.prune(now)} login sessions older than 30 days deleted"
 
 
+FORM_TOKEN_RETENTION = timedelta(days=30)
+
+
+def prune_form_tokens(now: datetime) -> str:
+    """Rows of sent forms (WM-186) are kept 30 days (Alex, 2026-12-04, WM-191): they only stop a
+    form page that is still open from being sent a second time, and hold no personal data."""
+    with get_sessionmaker()() as session, session.begin():
+        result = session.execute(delete(FormToken).where(FormToken.created_at < now - FORM_TOKEN_RETENTION))
+    return f"{result.rowcount} sent-form tokens older than 30 days deleted"
+
+
 def check_calendar(now: datetime) -> str:
     """The calendar check (WM-110): missing and outdated events, answers to invitations, events
     without a Termin; outdated events are brought up to date (Alex, 2026-11-13), and the message
@@ -222,6 +241,7 @@ JOBS: tuple[Job, ...] = (
     Job("hints", Daily(time(0, 30)), recompute_hints),  # after the stage moves
     Job("backup", Daily(time(3, 30)), nightly_backup),
     Job("login-sessions", Daily(time(4, 0)), prune_login_sessions),
+    Job("form-tokens", Daily(time(4, 5)), prune_form_tokens),
     # Slack messages (WM-130): after the stage moves and the hints, so they see today's state.
     Job("slack-after-course", SLACK_MORNING, slack_after_course),
     Job("slack-after-course-today", Every(timedelta(minutes=15)), slack_after_course_today),

@@ -844,6 +844,7 @@ class FormToken(Base):
     committed with the request's result (`status`, the redirect `location`), so a second request with
     the same token waits for the first and then answers with its result instead of acting again. A
     request that fails leaves no row. No personal data: a random token, the path and the redirect.
+    The scheduler job `form-tokens` deletes rows after 30 days (WM-191).
     """
 
     __tablename__ = "form_tokens"
