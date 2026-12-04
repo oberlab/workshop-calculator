@@ -160,6 +160,41 @@ def test_a_repeat_while_the_first_runs_waits_and_gets_its_result(world, monkeypa
     assert _courses(w.db) == 1
 
 
+def test_a_slow_creation_does_not_hold_up_other_requests(world, monkeypatch):  # noqa: F811
+    """WM-190: while a series creation runs (here: held until released), other pages answer at
+    once. The client is entered, so every request shares one event loop like the server's: a route
+    blocking that loop would hold the GETs until the creation's timeout."""
+    w = world
+    kim = _kim(monkeypatch)
+    real_create, started, release = series.create, threading.Event(), threading.Event()
+
+    def held_create(*args, **kwargs):
+        started.set()
+        release.wait(10)
+        return real_create(*args, **kwargs)
+
+    monkeypatch.setattr(series, "create", held_create)
+    answers = {}
+    with kim:
+        creating = threading.Thread(
+            target=lambda: answers.update(post=_post(kim, "/planung/neu", _series(w, DAY, 3), _token()))
+        )
+        creating.start()
+        try:
+            assert started.wait(10)
+            begin = time.monotonic()
+            health, page = kim.get("/healthz"), kim.get("/mein-bereich")
+            elapsed = time.monotonic() - begin
+            still_creating = creating.is_alive()
+        finally:
+            release.set()
+            creating.join(20)
+    assert health.status_code == 200 and page.status_code == 200
+    assert still_creating and elapsed < 5
+    assert answers["post"].status_code == 303
+    assert _courses(w.db) == 1
+
+
 def test_termine_added_once(world, monkeypatch):  # noqa: F811
     w = world
     course = series.create(w.db, _series(w, DAY, 2), "Kim").course

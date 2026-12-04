@@ -12,7 +12,7 @@ from fastapi.responses import RedirectResponse
 from sqlalchemy.exc import SQLAlchemyError
 
 from metrics import logins
-from metrics.web.common import TIMEZONE, current_login
+from metrics.web.common import TIMEZONE, FormBody, current_login
 
 router = APIRouter()
 
@@ -49,9 +49,9 @@ def logged_in_people() -> list[Person] | None:
 
 
 @router.post("/stammdaten/personen/abmelden")
-async def sign_out_everywhere(request: Request):
+def sign_out_everywhere(request: Request, body: FormBody):
     """End every session of one person at once (e.g. after leaving the team or the admin group)."""
-    form = parse_qs((await request.body()).decode(errors="replace"))
+    form = parse_qs(body.decode(errors="replace"))
     subject = (form.get("subject") or [""])[0]
     if not subject:
         raise HTTPException(400, "Person fehlt")

@@ -6,8 +6,8 @@ its own login page first and goes to the provider only from its button (`/login/
 on the app's "Abgemeldet" page (WM-154).
 """
 
-import asyncio
 import logging
+import time
 from urllib.parse import parse_qs
 
 from fastapi import APIRouter, HTTPException, Request
@@ -17,13 +17,15 @@ from sqlalchemy.exc import SQLAlchemyError
 from metrics import auth, lists, logins, oidc
 from metrics.db import get_sessionmaker
 from metrics.web import security
-from metrics.web.common import current_login, page
+from metrics.web.common import FormBody, current_login, page
 
 router = APIRouter()
 log = logging.getLogger(__name__)
 
 # Generous for people, slow for guessing: Keycloak has its own brute-force protection on top.
 LOGIN_LIMIT = security.RateLimit(limit=10, window=300)
+# Seconds a wrong password waits (in a pool thread; LOGIN_LIMIT bounds how many per address).
+WRONG_PASSWORD_DELAY = 1.0
 # Where a login lands (PROPOSAL.md 5.1); the public front page stays at "/".
 HOME = "/mein-bereich"
 
@@ -115,15 +117,15 @@ def login_callback(request: Request):
 
 
 @router.post("/login", response_class=HTMLResponse)
-async def login(request: Request):
+def login(request: Request, body: FormBody):
     if not auth.password_login_allowed():
         raise HTTPException(405)
     LOGIN_LIMIT.check(request)
-    form = parse_qs((await request.body()).decode(errors="replace"))
+    form = parse_qs(body.decode(errors="replace"))
     password = (form.get("password") or [""])[0]
     if auth.check_team_password(password):
         return _logged_in(request, auth.Login("Team"))
-    await asyncio.sleep(1)  # slows down guessing
+    time.sleep(WRONG_PASSWORD_DELAY)  # slows down guessing
     return _login_page(request, 401, configured=auth.password_configured(), failed=True)
 
 

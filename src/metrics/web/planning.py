@@ -86,7 +86,7 @@ from metrics.planning import caldav, corrections, deletion, series, workflow, wo
 from metrics.planning.lanes import LEAD, SUPPORT
 from metrics.planning.workflow import FormError
 from metrics.web import security
-from metrics.web.common import MONTHS, TIMEZONE, current_login, page, public_base, templates, today
+from metrics.web.common import MONTHS, TIMEZONE, FormBody, current_login, page, public_base, templates, today
 from metrics.web.lists import picker_context
 
 router = APIRouter()
@@ -105,8 +105,8 @@ LIMIT = 300
 LEVEL_ORDER = {level: i for i, level in enumerate(hints.LEVELS)}
 
 
-async def _form(request: Request) -> workflow.Form:
-    return parse_qs((await request.body()).decode(errors="replace"), keep_blank_values=True)
+def _form(body: bytes) -> workflow.Form:
+    return parse_qs(body.decode(errors="replace"), keep_blank_values=True)
 
 
 def _int(value: str | None) -> int | None:
@@ -714,8 +714,8 @@ def new_course(request: Request):
 
 
 @router.post("/planung/neu", response_class=HTMLResponse)
-async def create_course(request: Request):
-    form = await _form(request)
+def create_course(request: Request, body: FormBody):
+    form = _form(body)
     with get_sessionmaker()() as session:
         try:
             t = series.create(session, form, _who(request), _me(session, request))
@@ -860,9 +860,9 @@ def _choice(value: str) -> dt.date | str | None:
 
 
 @router.post("/planung/{course_id:int}", response_class=HTMLResponse)
-async def save_course(course_id: int, request: Request):
+def save_course(course_id: int, request: Request, body: FormBody):
     """Save the form; then the next step if `dann` asks for one (the stage bar's main button)."""
-    form = await _form(request)
+    form = _form(body)
     termin_id = _int(workflow.one(form, "termin"))
     then = workflow.one(form, "dann")
     by = _who(request)
@@ -891,8 +891,8 @@ async def save_course(course_id: int, request: Request):
 
 
 @router.post("/planung/{course_id:int}/aktion", response_class=HTMLResponse)
-async def course_action(course_id: int, request: Request):
-    form = await _form(request)
+def course_action(course_id: int, request: Request, body: FormBody):
+    form = _form(body)
     action = workflow.one(form, "action")
     termin_id = _int(workflow.one(form, "termin"))
     by = _who(request)
@@ -946,9 +946,9 @@ async def course_action(course_id: int, request: Request):
 
 
 @router.post("/planung/{course_id:int}/zusammenfuehren", response_class=HTMLResponse)
-async def merge_courses(course_id: int, request: Request):
+def merge_courses(course_id: int, request: Request, body: FormBody):
     """ "Mit anderen Kursen zusammenführen" (WM-177, admins): the chosen courses (`kurs`) into this one."""
-    form = await _form(request)
+    form = _form(body)
     termin_id = _int(workflow.one(form, "termin"))
     chosen = {i for value in form.get("kurs", []) if (i := _int(value)) is not None}
     by = _who(request)
@@ -973,13 +973,13 @@ async def merge_courses(course_id: int, request: Request):
 
 
 @router.post("/planung/{course_id:int}/loeschen", response_class=HTMLResponse)
-async def delete_termine(course_id: int, request: Request):
+def delete_termine(course_id: int, request: Request, body: FormBody):
     """ "Termine oder Kurs löschen" (WM-187, admins): the ticked Termine (`loeschen`, several) or, with
     `alle`, every Termin and the course. Without `really` it answers with the confirmation page (what
     goes, figures, calendar, the reason field); with it, the calendar events are cancelled and the
     Termine deleted in one transaction (`deletion.delete`). `alle` with `loeschen` (the confirmation)
     is refused if the course has other Termine by now."""
-    form = await _form(request)
+    form = _form(body)
     termin_id = _int(workflow.one(form, "termin"))
     chosen = {i for value in form.get("loeschen", []) if (i := _int(value)) is not None}
     whole = workflow.one(form, "alle") == "1"
@@ -1105,10 +1105,10 @@ def _cancel_before_delete(request: Request, session: Session, t: Appointment, by
 
 
 @router.post("/planung/{course_id:int}/termine", response_class=HTMLResponse)
-async def add_termine(course_id: int, request: Request):
+def add_termine(course_id: int, request: Request, body: FormBody):
     """ "Termine hinzufügen": weekly or every two weeks n times, or picked dates. The new Termine take
     the times and team of the Termin open on the page (`termin`)."""
-    form = await _form(request)
+    form = _form(body)
     termin_id = _int(workflow.one(form, "termin"))
     with get_sessionmaker()() as session:
         course = _get_course(session, course_id)
@@ -1147,11 +1147,11 @@ def _bulk_message(done: str, result: series.Bulk) -> str:
 
 
 @router.post("/planung/{course_id:int}/alle", response_class=HTMLResponse)
-async def bulk_action(course_id: int, request: Request):
+def bulk_action(course_id: int, request: Request, body: FormBody):
     """Bulk actions over the Termine of a course: `confirm` (alle bestätigen), `calendar` (alle in den
     Kalender eintragen), `cancel` (restliche absagen, with `reason`; `delete_planned` deletes the
     remaining Geplant ones). The calendar gets at most one write per Termin."""
-    form = await _form(request)
+    form = _form(body)
     action = workflow.one(form, "action")
     termin_id = _int(workflow.one(form, "termin"))
     by = _who(request)
@@ -1261,10 +1261,10 @@ def calendar_context(request: Request, t: Appointment) -> dict:
 
 
 @router.post("/planung/{course_id:int}/akzeptieren", response_class=HTMLResponse)
-async def accept_hint(course_id: int, request: Request):
+def accept_hint(course_id: int, request: Request, body: FormBody):
     """Accept one warning of a Termin, with an optional reason (team members too; Alex, 2026-11-13;
     reason optional since WM-179)."""
-    form = await _form(request)
+    form = _form(body)
     termin_id = _int(workflow.one(form, "termin"))
     with get_sessionmaker()() as session:
         course = _get_course(session, course_id)
@@ -1317,11 +1317,11 @@ def contact_panel(course_id: int, request: Request):
 
 
 @router.post("/planung/{course_id:int}/kontakt/neu", response_class=HTMLResponse)
-async def add_course_contact(course_id: int, request: Request):
+def add_course_contact(course_id: int, request: Request, body: FormBody):
     """Add a contact to the Ort now in the form (WM-169) and answer with the panel that has it
     selected; the course takes it with the next "Speichern". A refusal shows in the panel only, so
     it answers 200 for htmx to swap it in."""
-    form = await _form(request)
+    form = _form(body)
     by = _who(request)
     with get_sessionmaker()() as session:
         course = _get_course(session, course_id)
@@ -1350,10 +1350,10 @@ async def add_course_contact(course_id: int, request: Request):
 
 
 @router.post("/planung/{course_id:int}/kontakt", response_class=HTMLResponse)
-async def course_contact(course_id: int, request: Request):
+def course_contact(course_id: int, request: Request, body: FormBody):
     """Save the Kontaktperson (`kontakt`, empty for none) where the course form is not shown
     (WM-141, WM-169). Works in every stage: the contact is planning data and never counted."""
-    form = await _form(request)
+    form = _form(body)
     termin_id = _int(workflow.one(form, "termin"))
     by = _who(request)
     with get_sessionmaker()() as session:
@@ -1373,9 +1373,9 @@ async def course_contact(course_id: int, request: Request):
 
 
 @router.post("/planung/{course_id:int}/korrektur", response_class=HTMLResponse)
-async def propose_correction(course_id: int, request: Request):
+def propose_correction(course_id: int, request: Request, body: FormBody):
     """Propose a correction of an Abgeschlossen Termin (WM-132); an admin decides in "Prüfen"."""
-    form = await _form(request)
+    form = _form(body)
     termin_id = _int(workflow.one(form, "termin"))
     with get_sessionmaker()() as session:
         course = _get_course(session, course_id)

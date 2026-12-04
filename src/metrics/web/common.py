@@ -4,9 +4,10 @@ import zlib
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
+from typing import Annotated
 from zoneinfo import ZoneInfo
 
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import func, select
@@ -23,6 +24,16 @@ HERE = Path(__file__).parent
 TIMEZONE = ZoneInfo("Europe/Berlin")
 
 templates = Jinja2Templates(directory=HERE / "templates")
+
+
+async def form_body(request: Request) -> bytes:
+    """The POST body, read on the event loop. Routes that take it (`body: FormBody`) are plain
+    `def` and run in the thread pool, so their database and calendar work never blocks the event
+    loop and the other requests (WM-190)."""
+    return await request.body()
+
+
+FormBody = Annotated[bytes, Depends(form_body)]
 
 AVATAR_TONES = 5
 

@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse, Response
 from metrics import lists
 from metrics.db import MERGED, Person, get_sessionmaker
 from metrics.web import lists as list_pages
+from metrics.web.common import FormBody
 
 router = APIRouter()
 BASE = "/stammdaten/personen"
@@ -53,13 +54,13 @@ def people_page(request: Request):
 
 
 @router.post(BASE, response_class=HTMLResponse)
-async def propose(request: Request):
-    return await list_pages.propose_entry(request, lists.PEOPLE)
+def propose(request: Request, body: FormBody):
+    return list_pages.propose_entry(request, lists.PEOPLE, body)
 
 
 @router.post(BASE + "/{entry_id:int}", response_class=HTMLResponse)
-async def edit(entry_id: int, request: Request):
-    return await list_pages.edit_entry(request, lists.PEOPLE, entry_id)
+def edit(entry_id: int, request: Request, body: FormBody):
+    return list_pages.edit_entry(request, lists.PEOPLE, entry_id, body)
 
 
 @router.get("/personen/{person_id:int}/bild")

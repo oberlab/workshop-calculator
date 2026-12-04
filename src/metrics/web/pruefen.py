@@ -33,7 +33,7 @@ from metrics.db import (
     get_sessionmaker,
 )
 from metrics.planning import caldav, corrections
-from metrics.web.common import TIMEZONE, current_login, page, public_base, today
+from metrics.web.common import TIMEZONE, FormBody, current_login, page, public_base, today
 
 router = APIRouter()
 
@@ -161,8 +161,8 @@ def queue_page(request: Request):
 
 
 @router.post("/pruefen/akzeptieren", response_class=HTMLResponse)
-async def accept(request: Request):
-    form = {k: v[-1] for k, v in parse_qs((await request.body()).decode(errors="replace")).items()}
+def accept(request: Request, body: FormBody):
+    form = {k: v[-1] for k, v in parse_qs(body.decode(errors="replace")).items()}
     appointment_id = form.get("termin") or ""
     rule_id = form.get("regel") or ""
     back = _filter_query({k: v[-1] for k, v in parse_qs(form.get("zurueck") or "").items()})
@@ -187,8 +187,8 @@ async def accept(request: Request):
 # --- Corrections of abgeschlossen Termine (WM-132) -------------------------------------------------
 
 
-async def _decide_correction(request: Request, confirm: bool):
-    form = {k: v[-1] for k, v in parse_qs((await request.body()).decode(errors="replace")).items()}
+def _decide_correction(request: Request, body: bytes, confirm: bool):
+    form = {k: v[-1] for k, v in parse_qs(body.decode(errors="replace")).items()}
     proposal_id = form.get("vorschlag") or ""
     by = current_login(request).user
     try:
@@ -206,13 +206,13 @@ async def _decide_correction(request: Request, confirm: bool):
 
 
 @router.post("/pruefen/korrektur/bestaetigen", response_class=HTMLResponse)
-async def confirm_correction(request: Request):
-    return await _decide_correction(request, confirm=True)
+def confirm_correction(request: Request, body: FormBody):
+    return _decide_correction(request, body, confirm=True)
 
 
 @router.post("/pruefen/korrektur/ablehnen", response_class=HTMLResponse)
-async def reject_correction(request: Request):
-    return await _decide_correction(request, confirm=False)
+def reject_correction(request: Request, body: FormBody):
+    return _decide_correction(request, body, confirm=False)
 
 
 # --- Calendar events without a Termin (moved from the prototype's review page, WM-110) -----------
@@ -222,8 +222,8 @@ def _back(message: str) -> RedirectResponse:
     return RedirectResponse(f"/pruefen?hinweis={quote(message)}#kalender", status_code=303)
 
 
-async def _uid(request: Request) -> str:
-    form = parse_qs((await request.body()).decode(errors="replace"))
+def _uid(body: bytes) -> str:
+    form = parse_qs(body.decode(errors="replace"))
     return (form.get("uid") or [""])[0]
 
 
@@ -242,8 +242,8 @@ def check_calendar(request: Request):
 
 
 @router.post("/pruefen/kalender/ignorieren")
-async def ignore_event(request: Request):
-    uid = await _uid(request)
+def ignore_event(request: Request, body: FormBody):
+    uid = _uid(body)
     with get_sessionmaker()() as session, session.begin():
         orphan = session.get(CalendarOrphan, uid)
         if orphan is None:
@@ -253,9 +253,9 @@ async def ignore_event(request: Request):
 
 
 @router.post("/pruefen/kalender/kurs")
-async def course_from_event(request: Request):
+def course_from_event(request: Request, body: FormBody):
     """A Geplant course from a calendar event; the event is linked, not changed."""
-    uid = await _uid(request)
+    uid = _uid(body)
     by = current_login(request).user
     with get_sessionmaker()() as session, session.begin():
         orphan = session.get(CalendarOrphan, uid)
