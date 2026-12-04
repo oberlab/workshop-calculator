@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+
+{# The address of a deleted course (WM-187): 404 with a short note. #}
+{% block title %}Kurs gelöscht{% endblock %}
+{% block heading %}Kurs gelöscht{% endblock %}
+
+{% block content %}
+<section class="panel">
+  {% call ui.empty_state("Kurs " ~ course_id ~ " wurde am " ~ when.strftime("%d.%m.%Y") ~ " gelöscht.", ("Grund: " ~ reason) if reason else none) %}
+  {{ ui.button("Zu den Kursen", href="/planung", kind="secondary") }}
+  {% endcall %}
+</section>
+{% endblock %}

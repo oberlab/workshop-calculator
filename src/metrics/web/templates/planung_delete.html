@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% import "_ui.html" as ui %}
+
+{# The confirmation of "Termine oder Kurs löschen" (WM-187, admins): what goes, and the reason. #}
+{% block title %}{{ "Kurs löschen" if o.whole else "Termine löschen" }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/planung">Kurse</a> / <a href="/planung/{{ course.id }}{% if termin %}?termin={{ termin }}{% endif %}">{{ title }}</a></p>{% endblock %}
+{% block heading %}{% if o.whole %}Kurs {{ course.id }} löschen{% else %}{{ o.termine|length }} {{ "Termin" if o.termine|length == 1 else "Termine" }} löschen{% endif %}{% endblock %}
+
+{% block content %}
+{% if errors %}{{ ui.alert(errors, "error") }}{% endif %}
+{% if o.closed %}{{ ui.alert(["Die Kennzahlen gehen zurück: " ~ o.sessions_lost ~ " " ~ ("Einsatz" if o.sessions_lost == 1 else "Einsätze") ~ " und " ~ o.participants_lost ~ " Teilnehmende weniger.", "Darunter " ~ o.closed ~ " abgeschlossene " ~ ("Termin" if o.closed == 1 else "Termine") ~ ", die bisher zählen."], "warning") }}{% endif %}
+
+<section class="panel">
+  <h2>Was wegfällt</h2>
+  <ul>
+    {% if o.whole %}<li>Der ganze Kurs „{{ title }}“ (Kurs {{ course.id }}); seine Adresse zeigt danach nur noch einen Hinweis.</li>
+    {% else %}<li>{{ o.termine|length }} von {{ course.appointments|length }} Terminen des Kurses „{{ title }}“; die übrigen werden neu nummeriert.</li>{% endif %}
+    <li>Termine nach Phase: {% for stage, n in o.by_stage %}{{ n }} {{ stage }}{{ ", " if not loop.last }}{% endfor %}.</li>
+    <li>Eingetragene Teilnehmende: {{ o.participants }}{% if not o.closed %} (zählen nicht in den Kennzahlen, kein Termin ist abgeschlossen){% endif %}.</li>
+    <li>Kalender: {% if o.calendar %}die Einträge von {{ o.calendar }} {{ "Termin" if o.calendar == 1 else "Terminen" }} werden abgesagt, nicht gelöscht (Eingeladene erhalten die Absage; schon abgesagte bleiben, wie sie sind).{% else %}kein Termin hat einen Kalendereintrag.{% endif %}</li>
+    <li>Team, Material, Hinweise und offene Korrekturen der Termine fallen mit weg; der Verlauf behält jeden Termin mit Grund.</li>
+  </ul>
+
+  {% call ui.table(["Nr.", "Datum", "Zeit", "Team", "Phase", "TN", "Angelegt"], caption="Diese Termine werden gelöscht") %}
+  {% for a in o.termine %}
+  <tr>
+    <td class="mono">{{ a.number or "–" }}</td>
+    <td class="nowrap mono">{{ a.date|day }}{% if ranks.get(a.id) %} <span class="tag">doppelt {{ ranks[a.id] }}</span>{% endif %}</td>
+    <td class="nowrap mono">{% if a.start_time %}{{ a.start_time.strftime("%H:%M") }}–{{ a.end_time.strftime("%H:%M") if a.end_time else "?" }}{% else %}–{% endif %}</td>
+    <td>{% if a.lead %}{{ a.lead.short_name }}{% endif %}{% for p in a.support %}{{ ", " if a.lead or not loop.first }}{{ p.short_name }}{% endfor %}{% if not a.lead and not a.support %}<span class="muted">–</span>{% endif %}</td>
+    <td>{{ ui.stage_pill(a.stage|stage_key, a.stage) }}</td>
+    <td class="mono">{{ a.participants_total if a.participants_total is not none else "–" }}</td>
+    <td class="nowrap mono small">{{ created[a.id] }}</td>
+  </tr>
+  {% endfor %}
+  {% endcall %}
+</section>
+
+<section class="panel">
+  <form method="post" action="/planung/{{ course.id }}/loeschen"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    {% if termin %}<input type="hidden" name="termin" value="{{ termin }}">{% endif %}
+    {% if whole %}<input type="hidden" name="alle" value="1">{% endif %}
+    {% for a in o.termine %}<input type="hidden" name="loeschen" value="{{ a.id }}">{% endfor %}
+    {{ ui.field("Grund", "reason", reason or none, type="textarea", required=true, help="z. B. „doppelt angelegt (Doppelklick)“; steht im Verlauf", attrs={"rows": 2, "required": true}) }}
+    <label class="check"><input type="checkbox" name="really" value="1" required> Ja, {% if o.whole %}Kurs {{ course.id }} mit {{ o.termine|length }} {{ "Termin" if o.termine|length == 1 else "Terminen" }}{% else %}diese {{ o.termine|length }} {{ "Termin" if o.termine|length == 1 else "Termine" }}{% endif %} endgültig löschen</label>
+    <div class="row">
+      {{ ui.button("Endgültig löschen", type="submit", kind="danger") }}
+      {{ ui.button("Abbrechen", href="/planung/" ~ course.id ~ ("?termin=" ~ termin if termin else ""), kind="secondary") }}
+    </div>
+  </form>
+</section>
+{% endblock %}

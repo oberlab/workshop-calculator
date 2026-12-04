@@ -76,6 +76,8 @@ ADMIN_ROUTES = {
     "POST /pruefen/korrektur/ablehnen",
     # Merging courses (WM-177): moves Termine between courses and deletes the emptied ones.
     "POST /planung/{course_id:int}/zusammenfuehren",
+    # Deleting chosen Termine or a whole course (WM-187), with a reason; the calendar is cancelled.
+    "POST /planung/{course_id:int}/loeschen",
     # Personen: the team overview, kept by hand (WM-105); the people picker stays Team.
     "GET /stammdaten/personen",
     "POST /stammdaten/personen",
