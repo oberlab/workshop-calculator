@@ -366,6 +366,46 @@
         {% endif %}
       </details>
       {% endif %}
+
+      {# Termine oder Kurs löschen (WM-187): admins only; the next page confirms and asks the reason. #}
+      {% if deletion %}{% set d = deletion %}
+      <details class="danger delete-termine" id="loeschen"{% if d.open %} open{% endif %}>
+        <summary>Termine oder Kurs löschen …</summary>
+        <p class="help">Für doppelt angelegte Kurse und Termine oder Testeinträge; Absagen ist etwas anderes. Gelöschtes bleibt im Verlauf, Kalendereinträge werden abgesagt, nicht gelöscht. Die nächste Seite zeigt, was wegfällt, und fragt nach dem Grund.</p>
+        {% if d.refusal and not d.any %}
+        <p class="help">{{ d.refusal }}</p>
+        {% else %}
+        {% if termine|length > 1 %}
+        <form method="post" action="/planung/{{ course.id }}/loeschen"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="termin" value="{{ t.id }}">
+          <p class="help">Auswählen: {% for key, text in d.presets %}{% if key in ("spaeter", "frueher") and not d.doubled %}{% else %}<a href="/planung/{{ course.id }}?termin={{ t.id }}&amp;auswahl={{ key }}#loeschen">{{ text }}</a>{{ " · " if not loop.last }}{% endif %}{% endfor %}</p>
+          {% call ui.table(["", "Nr.", "Datum", "Zeit", "Phase", "TN", "Angelegt"], caption="Termine zum Löschen auswählen") %}
+          {% for r in d.rows %}{% set a = r.t %}
+          <tr>
+            <td>{% if r.deletable %}<input type="checkbox" name="loeschen" value="{{ a.id }}" aria-label="Termin {{ a.date|day }} auswählen"{% if r.ticked %} checked{% endif %}>{% else %}<span class="muted small" title="übernommen, wird nicht gelöscht">–</span>{% endif %}</td>
+            <td class="mono">{{ a.number or "–" }}</td>
+            <td class="nowrap mono">{{ a.date|day }}{% if r.rank %} <span class="tag" title="an diesem Tag hat der Kurs mehrere Termine">doppelt {{ r.rank }}</span>{% endif %}</td>
+            <td class="nowrap mono">{% if a.start_time %}{{ a.start_time.strftime("%H:%M") }}–{{ a.end_time.strftime("%H:%M") if a.end_time else "?" }}{% else %}–{% endif %}</td>
+            <td>{{ ui.stage_pill(a.stage|stage_key, a.stage) }}</td>
+            <td class="mono">{{ a.participants_total if a.participants_total is not none else "–" }}</td>
+            <td class="nowrap mono small">{{ r.created }}</td>
+          </tr>
+          {% endfor %}
+          {% endcall %}
+          {% if d.doubled %}<p class="help">„doppelt 1“ ist an seinem Tag zuerst angelegt, „doppelt 2“ danach; zwei Kopien einer Reihe erkennt man an der Zeit des Anlegens.</p>{% endif %}
+          {{ ui.button("Ausgewählte Termine löschen …", type="submit", kind="danger", size="sm") }}
+        </form>
+        {% endif %}
+        {% if d.refusal %}<p class="help">{{ d.refusal }}</p>
+        {% else %}
+        <form method="post" action="/planung/{{ course.id }}/loeschen" class="action"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <input type="hidden" name="termin" value="{{ t.id }}"><input type="hidden" name="alle" value="1">
+          {{ ui.button("Kurs löschen …", type="submit", kind="danger", size="sm") }}
+        </form>
+        {% endif %}
+        {% endif %}
+      </details>
+      {% endif %}
     </section>
 
     {% if correction.on %}

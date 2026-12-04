@@ -730,18 +730,21 @@ def mirror_event(mirror: Mirror, t: Appointment, uid: str) -> Event | None:
 _UNREAD = object()
 
 
-def sync_mirror(mirror: Mirror, session: Session, t: Appointment, by: str, current=_UNREAD) -> str | None:
+def sync_mirror(
+    mirror: Mirror, session: Session, t: Appointment, by: str, current=_UNREAD, gone: bool = False
+) -> str | None:
     """Bring the Termin's event in a mirror calendar in line: there while the Termin is Bestätigt,
     has an event and its flag asks for it; otherwise cancelled (never deleted). Returns what
     happened, or None. `current`: the event as the check already read it (None: there is none).
-    Raises CalendarError."""
+    `gone`: the Termin is about to be deleted (WM-187), so its mirror events are cancelled whatever
+    its stage. Raises CalendarError."""
     calendar = mirror.calendar()
     uid = mirror.uid(t)
     if calendar is None or uid is None:
         return None
     if current is _UNREAD:
         current = calendar.get(uid)
-    shown = t.stage in IN_CALENDAR and mirror.wanted(t)
+    shown = not gone and t.stage in IN_CALENDAR and mirror.wanted(t)
     if shown and (expected := mirror_event(mirror, t, uid)) is not None:
         if current is None:
             calendar.put(expected, create=True)
@@ -763,12 +766,12 @@ def sync_mirror(mirror: Mirror, session: Session, t: Appointment, by: str, curre
     return note
 
 
-def _mirrors(session: Session, t: Appointment, by: str) -> str | None:
+def _mirrors(session: Session, t: Appointment, by: str, gone: bool = False) -> str | None:
     """`sync_mirror` for every mirror, for the pages: one that is down only gets a note."""
     notes = []
     for mirror in MIRRORS:
         try:
-            notes.append(sync_mirror(mirror, session, t, by))
+            notes.append(sync_mirror(mirror, session, t, by, gone=gone))
         except CalendarError:
             notes.append(mirror.down)
     return " ".join(x for x in notes if x) or None
@@ -1121,9 +1124,10 @@ def _cancel(calendar: CalDavCalendar, t: Appointment, note: str) -> bool:
 def cancel_event(
     session: Session, calendar: CalDavCalendar, t: Appointment, base: str, by: str
 ) -> str | None:
-    """Before a Geplant Termin is deleted: its event (blocker or not) is cancelled (attendees are
-    told), not deleted; so are its mirror events."""
-    mirrored = _mirrors(session, t, by)
+    """Before a Termin is deleted (a Geplant one, or any app Termin when an admin deletes Termine or a
+    course, WM-187): its event (blocker or not) is cancelled (attendees are told), not deleted; so are
+    its mirror events. An event that is already cancelled stays as it is."""
+    mirrored = _mirrors(session, t, by, gone=True)
     if _cancel_alternatives(calendar, t):
         _log(session, t, by, "Alternativdaten im Kalender abgesagt (Termin gelöscht)", t.calendar_uid)
     if not _cancel(calendar, t, "Termin gelöscht."):

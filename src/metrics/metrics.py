@@ -230,6 +230,14 @@ def key_figures(session: Session, filters: Filters, today: date, school_year_sta
     return KeyFigures(int(sessions), int(participants), int(places), Decimal(hours), int(schools))
 
 
+def held_figures(session: Session, appointment_ids: list[int]) -> tuple[int, int]:
+    """Einsätze and Teilnehmende that these Termine add to the totals (all time, no filters): what
+    the figures lose when they are deleted (WM-187)."""
+    query = held(select(SESSIONS, PARTICIPANTS)).where(Appointment.id.in_(appointment_ids or [-1]))
+    sessions, participants = session.execute(query).one()
+    return int(sessions), int(participants)
+
+
 @dataclass(frozen=True)
 class Totals:
     """The key figures below the chart on the front page and in the Slack weekly status."""

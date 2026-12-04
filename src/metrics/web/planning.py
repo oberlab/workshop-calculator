@@ -18,6 +18,10 @@
 - `POST /planung/{course_id}/zusammenfuehren` (admins, WM-177): "Mit anderen Kursen zusammenführen":
   the Termine of the chosen courses (`kurs`, several) move into this one and the emptied courses are
   deleted (`series.merge_into`); the course page lists the candidates (`series.merge_candidates`).
+- `POST /planung/{course_id}/loeschen` (admins, WM-187): "Termine oder Kurs löschen": the ticked
+  Termine (`loeschen`) or the whole course (`alle`); first the confirmation page, then with `really`
+  and a reason the deletion (`metrics.planning.deletion`). The address of a deleted course answers
+  404 with a short note.
 - `POST /planung/{course_id}/termine`: "Termine hinzufügen" (weekly, every two weeks, or dates).
 - `POST /planung/{course_id}/alle`: bulk actions over the course's Termine (`action`: `confirm`,
   `calendar`, `cancel`); the calendar gets one update per changed Termin.
@@ -34,7 +38,7 @@
 - `GET /api/planung/belegt?date=&start=&end=&exclude=`: who is booked at that time, for the team
   pickers (`{person ID: Termin}`).
 
-All but the merge (admins) are Team routes (`access.py`); what a stage allows is checked in
+All but the merge and the deletion (admins) are Team routes (`access.py`); what a stage allows is checked in
 `metrics.planning.workflow`.
 
 Excluded Termine and courses (WM-182, `Appointment.excluded`, `Course.excluded`) are in no list and no
@@ -78,7 +82,7 @@ from metrics.db import (
     get_sessionmaker,
 )
 from metrics.instance import get_instance
-from metrics.planning import caldav, corrections, series, workflow, workload
+from metrics.planning import caldav, corrections, deletion, series, workflow, workload
 from metrics.planning.lanes import LEAD, SUPPORT
 from metrics.planning.workflow import FormError
 from metrics.web import security
@@ -637,7 +641,51 @@ def _course_page(request, session, course, t, *, new=False, errors=None, status_
     context["calendar"] = calendar_context(request, t)
     context["correction"] = correction_context(session, t) if not new else {"on": False}
     context["merge"] = None if new else merge_context(request, session, course)
+    context["deletion"] = None if new else deletion_context(request, course)
     return page(request, "planung_course.html", context, status_code=status_code)
+
+
+@dataclass
+class DeleteRow:
+    """A Termin in the "Termine löschen" selection (WM-187)."""
+
+    t: Appointment
+    deletable: bool
+    rank: int | None  # on a day with several Termine: 1 = created first
+    ticked: bool
+    created: str
+
+
+def _created(t: Appointment) -> str:
+    return f"{t.created_at.astimezone(TIMEZONE):%d.%m.%Y %H:%M:%S}" if t.created_at else "–"
+
+
+def deletion_context(request: Request, course: Course, chosen: set[int] | None = None) -> dict | None:
+    """ "Termine oder Kurs löschen …" (WM-187): for admins. `?auswahl=` ticks a preset (`deletion.preset`)."""
+    login = current_login(request)
+    if login is None or not login.admin:
+        return None
+    which = request.query_params.get("auswahl")
+    if chosen is None:
+        chosen = deletion.preset(course, which)
+    ranks = deletion.doubled(course)
+    rows = [
+        DeleteRow(t, deletion.deletable(t), ranks.get(t.id), t.id in chosen, _created(t))
+        for t in _termine(course)
+    ]
+    return {
+        "rows": rows,
+        "refusal": deletion.refusal(course, list(course.appointments)),
+        "any": any(r.deletable for r in rows),
+        "doubled": bool(ranks),
+        "open": which is not None or bool(chosen),
+        "presets": [
+            (deletion.LATER, "an doppelten Tagen die später angelegten"),
+            (deletion.EARLIER, "an doppelten Tagen die zuerst angelegten"),
+            (deletion.ALL, "alle"),
+            ("keine", "keine"),
+        ],
+    }
 
 
 def merge_context(request: Request, session: Session, course: Course) -> dict | None:
@@ -727,6 +775,18 @@ def show_course(course_id: int, request: Request):
         # A course merged into another (WM-177) is deleted: its address leads to that course.
         if session.get(Course, course_id) is None and (into := series.merged_into(session, course_id)):
             return RedirectResponse(f"/planung/{into}", status_code=303)
+        # A deleted course (WM-187, or its last Termin deleted): 404 with a short note.
+        if session.get(Course, course_id) is None and (gone := deletion.deleted_note(session, course_id)):
+            return page(
+                request,
+                "planung_deleted.html",
+                {
+                    "course_id": course_id,
+                    "when": gone.changed_at.astimezone(TIMEZONE).date(),
+                    "reason": deletion.reason_of(gone),
+                },
+                status_code=404,
+            )
         course = _get_course(session, course_id, request)
         if course.excluded:
             return _excluded_page(request, course)
@@ -910,6 +970,72 @@ async def merge_courses(course_id: int, request: Request):
             f"der Kurs hat jetzt {moved}."
         )
         return _back(t, message)
+
+
+@router.post("/planung/{course_id:int}/loeschen", response_class=HTMLResponse)
+async def delete_termine(course_id: int, request: Request):
+    """ "Termine oder Kurs löschen" (WM-187, admins): the ticked Termine (`loeschen`, several) or, with
+    `alle`, every Termin and the course. Without `really` it answers with the confirmation page (what
+    goes, figures, calendar, the reason field); with it, the calendar events are cancelled and the
+    Termine deleted in one transaction (`deletion.delete`). `alle` with `loeschen` (the confirmation)
+    is refused if the course has other Termine by now."""
+    form = await _form(request)
+    termin_id = _int(workflow.one(form, "termin"))
+    chosen = {i for value in form.get("loeschen", []) if (i := _int(value)) is not None}
+    whole = workflow.one(form, "alle") == "1"
+    by = _who(request)
+    with get_sessionmaker()() as session:
+        course = _get_course(session, course_id)
+        mine = {t.id: t for t in course.appointments}
+        try:
+            if whole and chosen and chosen != set(mine):
+                raise FormError("Der Kurs hat inzwischen andere Termine; bitte noch einmal prüfen.")
+            if not whole and not chosen <= set(mine):
+                raise FormError("Ein ausgewählter Termin gehört nicht (mehr) zu diesem Kurs.")
+            termine = list(mine.values()) if whole else [mine[i] for i in chosen]
+            if why := deletion.refusal(course, termine):
+                raise FormError(why)
+            if "really" not in form or not workflow.one(form, "reason"):
+                errors = ["Bitte einen Grund für das Löschen angeben."] if "really" in form else []
+                return _delete_page(request, session, course, termine, whole, termin_id, form, errors)
+            reason = deletion.check(course, termine, workflow.one(form, "reason"), True)
+        except FormError as error:
+            return _refused(request, session, course_id, termin_id, error)
+        notes = [_cancel_before_delete(request, session, t, by) for t in courses.in_order(termine)]
+        n = len(termine)
+        deleted_course = deletion.delete(session, course, termine, reason, by, True)
+        session.commit()
+        notes = " ".join(x for x in notes if x)
+        if deleted_course:
+            done = f"Kurs {course_id} mit {'1 Termin' if n == 1 else f'{n} Terminen'} gelöscht."
+            return RedirectResponse(
+                f"/planung?hinweis={quote(' '.join(x for x in (done, notes) if x))}", status_code=303
+            )
+        done = f"{courses.termine_count(n)} gelöscht."
+        message = quote(" ".join(x for x in (done, notes) if x))
+        keep = termin_id if termin_id in mine and termin_id not in chosen else None
+        target = f"/planung/{course_id}?" + (f"termin={keep}&" if keep else "")
+        return RedirectResponse(f"{target}hinweis={message}", status_code=303)
+
+
+def _delete_page(request, session, course, termine, whole, termin_id, form, errors) -> HTMLResponse:
+    """The confirmation of "Termine oder Kurs löschen" (WM-187): what goes, and the reason."""
+    return page(
+        request,
+        "planung_delete.html",
+        {
+            "course": course,
+            "title": workflow.title_of_course(course),
+            "o": deletion.overview(session, course, termine),
+            "whole": whole,
+            "termin": termin_id,
+            "reason": workflow.one(form, "reason"),
+            "created": {t.id: _created(t) for t in termine},
+            "ranks": deletion.doubled(course),
+            "errors": errors,
+        },
+        status_code=400 if errors else 200,
+    )
 
 
 # --- Calendar ------------------------------------------------------------------------------------
