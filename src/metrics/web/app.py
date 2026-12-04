@@ -37,6 +37,7 @@ from metrics.web import (
 )
 from metrics.web.access import PageRefused, check_access
 from metrics.web.common import HERE, page
+from metrics.web.once import AlreadySent, FormOnce, answer_again, claim_form
 from metrics.web.security import SecurityHeaders, check_csrf
 
 
@@ -53,9 +54,11 @@ app = FastAPI(
     docs_url=None,
     redoc_url=None,
     openapi_url=None,
-    # Every route: first the access rule, then the CSRF and Origin check for POSTs.
-    dependencies=[Depends(check_access), Depends(check_csrf)],
+    # Every route: first the access rule, then the CSRF and Origin check for POSTs, then the form's
+    # one-time token (WM-186: a form acts once).
+    dependencies=[Depends(check_access), Depends(check_csrf), Depends(claim_form)],
 )
+app.add_middleware(FormOnce)
 app.add_middleware(SecurityHeaders)
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
@@ -87,6 +90,9 @@ def page_refused(request: Request, refused: PageRefused):
     if refused.login_needed:
         return RedirectResponse("/login", status_code=303)
     return page(request, "forbidden.html", {}, status_code=403)
+
+
+app.add_exception_handler(AlreadySent, answer_again)
 
 
 @app.exception_handler(DataError)

@@ -198,8 +198,14 @@ def test_every_post_form_in_the_templates_has_the_token():
     for template in (Path(security.__file__).parent / "templates").glob("*.html"):
         html = template.read_text()
         for form in re.finditer(r"<form\b[^>]*>(.*?)</form>", html, re.S | re.I):
-            if re.search(r'method="post"', form.group(0)[:300], re.I):
+            if not re.search(r'method="post"', form.group(0)[:300], re.I):
+                continue
+            # Login and logout carry the CSRF token only; every other form also the one-time form
+            # token (WM-186), both from `form_fields`.
+            if re.search(r'action="/log(in|out)"', form.group(0)[:300]):
                 assert 'name="csrf_token" value="{{ csrf_token }}"' in form.group(1), template.name
+            else:
+                assert "{{ form_fields(csrf_token) }}" in form.group(1), template.name
 
 
 def test_database_pool_outlasts_the_route_threads(monkeypatch):

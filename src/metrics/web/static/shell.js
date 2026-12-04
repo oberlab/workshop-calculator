@@ -70,3 +70,66 @@ document.addEventListener("click", (event) => {
   }
   if (event.target.matches("dialog.side-panel")) event.target.close();
 });
+
+// Forms are sent once (WM-186): once a POST form is sent, its submit buttons are disabled and the
+// clicked one says it is working until the next page arrives (a series with its calendar entries
+// takes a while). Disabled a moment later, so the clicked button's name and value still go with the
+// form, and only if no other handler stopped the sending (the unsaved-changes question). htmx
+// requests from a button (hx-post) are treated the same until their answer or error arrives. The
+// server refuses a second sending of the same form anyway (`web/once.py`).
+const BUSY_TEXT = "Wird gespeichert …";
+
+function setBusy(button) {
+  button.dataset.idle = button.tagName === "INPUT" ? button.value : button.innerHTML;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+}
+
+function showBusyText(button) {
+  if (button.tagName === "INPUT") button.value = BUSY_TEXT;
+  else button.textContent = BUSY_TEXT;
+}
+
+function setIdle(button) {
+  button.disabled = false;
+  button.removeAttribute("aria-busy");
+  if (button.dataset.idle === undefined) return;
+  if (button.tagName === "INPUT") button.value = button.dataset.idle;
+  else button.innerHTML = button.dataset.idle;
+  delete button.dataset.idle;
+}
+
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (event.defaultPrevented || (form.getAttribute("method") || "").toLowerCase() !== "post" || form.target) return;
+  // Marked at once: a second click before the buttons are disabled sends nothing.
+  if (form.hasAttribute("data-sending")) {
+    event.preventDefault();
+    return;
+  }
+  form.setAttribute("data-sending", "");
+  const submitter = event.submitter;
+  setTimeout(() => {
+    const buttons = [...form.elements].filter((el) => el.type === "submit" && !el.disabled);
+    for (const button of buttons) setBusy(button);
+    if (submitter && buttons.includes(submitter)) showBusyText(submitter);
+  }, 0);
+});
+
+// Back from the back/forward cache: the page is usable again.
+window.addEventListener("pageshow", (event) => {
+  if (!event.persisted) return;
+  for (const form of document.querySelectorAll("form[data-sending]")) form.removeAttribute("data-sending");
+  for (const button of document.querySelectorAll("[aria-busy=true]")) setIdle(button);
+});
+
+document.body.addEventListener("htmx:beforeRequest", (event) => {
+  const elt = event.detail.elt;
+  if (event.detail.requestConfig?.verb !== "post" || !elt.matches("button, input[type=submit]")) return;
+  setBusy(elt);
+  showBusyText(elt);
+});
+// After the answer, an error or a broken connection; a button swapped out with its panel is gone.
+document.body.addEventListener("htmx:afterRequest", (event) => {
+  if (event.detail.elt.getAttribute("aria-busy") === "true") setIdle(event.detail.elt);
+});

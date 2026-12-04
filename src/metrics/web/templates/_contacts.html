@@ -33,7 +33,7 @@
 {% macro course_panel(k, csrf_token) -%}
 <section class="panel" id="kontakt" data-place="{{ k.place.id if k.place else '' }}" hx-get="{{ k.url }}" hx-trigger="kontakt-ort" hx-include="[name=place_id], #kontakt-auswahl" hx-target="this" hx-swap="outerHTML">
   <h2>Kontakt</h2>
-  {% if k.own_form %}<form method="post" action="{{ k.save_url }}"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="termin" value="{{ k.termin }}">{% endif %}
+  {% if k.own_form %}<form method="post" action="{{ k.save_url }}">{{ form_fields(csrf_token) }}<input type="hidden" name="termin" value="{{ k.termin }}">{% endif %}
   {% if not k.place %}
   <p class="help">Kontaktpersonen gehören zu einem Ort: bitte zuerst oben einen Ort wählen.</p>
   {% else %}
@@ -53,7 +53,7 @@
   {% if k.message %}<p class="help" role="status">{{ k.message }}</p>{% endif %}
   <details class="add-termine"{% if k.entered %} open{% endif %}>
     <summary class="btn btn-secondary btn-sm">+ Neue Kontaktperson</summary>
-    <div class="add-form" id="kontakt-neu">
+    <div class="add-form" id="kontakt-neu">{{ form_token() }}
       {% if k.error %}<p class="field-error" role="alert">{{ k.error }}</p>{% endif %}
       {{ fields(k.fields, k.entered, k.errors, prefix=k.prefix) }}
       <p class="help">Wird beim Ort {{ k.place.name }} gespeichert und hier ausgewählt; für den Kurs gilt sie nach „Speichern“. Nur was für die Planung nötig ist; auf Wunsch der Person unter Stammdaten löschen.</p>

@@ -43,7 +43,7 @@
 
 {% else %}
 <form method="post" action="{{ action }}" class="after-form" data-after-form>
-  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  {{ form_fields(csrf_token) }}
 
   {% if gaps.counts %}
   <section class="panel">

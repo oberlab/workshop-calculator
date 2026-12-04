@@ -92,7 +92,7 @@
   {% if message %}<p class="picker-message" role="status">{{ message }}</p>{% endif %}
   {% if p.allow_new %}
   {% if open_new %}
-  <fieldset class="picker-new" id="picker-{{ p.field }}-neu">
+  <fieldset class="picker-new" id="picker-{{ p.field }}-neu">{{ form_token() }}
     <legend>Neu vorschlagen: {{ p.kind.singular }}</legend>
     <p class="help">Sofort nutzbar; ein Admin bestätigt den Eintrag, bevor ein Termin abgeschlossen werden kann.</p>
     {{ entry_fields(p.fields_new, new_values, new_errors, p.school_types, categories, prefix="neu-" ~ p.field ~ "-", new=true, autofocus=true) }}
