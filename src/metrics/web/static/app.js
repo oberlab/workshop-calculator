@@ -210,10 +210,7 @@ async function render() {
     if (target) target.textContent = value.toLocaleString("de-DE");
   }
 
-  const parts = [];
-  if (info.first) parts.push(`Erster Einsatz am ${formatDate(info.first)}, letzter am ${formatDate(info.last)}`);
-  if (info.data_as_of) parts.push(`Datenstand: ${info.data_as_of}`);
-  meta.textContent = parts.join(" · ");
+  meta.textContent = info.first ? `Erster Einsatz am ${formatDate(info.first)}, letzter am ${formatDate(info.last)}` : "";
 }
 
 // Further figures on the analysis page: each <section data-figure="<api>"> holds a .chart, an

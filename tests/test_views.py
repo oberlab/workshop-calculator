@@ -393,6 +393,11 @@ def test_front_page_ignores_the_municipality(team):
     assert team.get("/api/sessions-over-time?municipality=Musterstadt").json()["meta"]["count"] == whole
 
 
+def test_overview_has_no_data_as_of(team):
+    # WM-185: data is entered live, so the last import's end is no longer the data's age.
+    assert "data_as_of" not in team.get("/api/sessions-over-time").json()["meta"]
+
+
 def test_planning_page(team):
     page = team.get("/analyse/planung").text
     assert 'value="this_school_year" selected' in page  # the default period
