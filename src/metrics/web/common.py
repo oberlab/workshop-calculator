@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import QueryParams
 
 from metrics import analytics, auth, charts, hints, lists, logins, metrics
-from metrics.db import ImportRun, Person, Proposal, get_sessionmaker
+from metrics.db import Person, Proposal, get_sessionmaker
 from metrics.instance import get_instance
 from metrics.planning import mine, workflow
 from metrics.web import hosts, nav, security
@@ -190,11 +190,6 @@ def public_base(request: Request) -> str:
     return auth.get_settings().public_url or str(request.base_url).rstrip("/")
 
 
-def _data_as_of(session) -> str | None:
-    finished = session.execute(select(func.max(ImportRun.finished_at))).scalar()
-    return finished.astimezone(TIMEZONE).strftime("%d.%m.%Y, %H:%M Uhr") if finished else None
-
-
 def sessions_over_time(filters: metrics.Filters) -> JSONResponse:
     """Chart and key figures for the overview and the analysis page."""
     instance = get_instance()
@@ -202,7 +197,6 @@ def sessions_over_time(filters: metrics.Filters) -> JSONResponse:
         rows, (period_from, period_to) = analytics.count_by_date_and_category(
             session, filters, today(), instance.school_year_start_month
         )
-        data_as_of = _data_as_of(session)
         totals = metrics.totals(session, filters, today(), instance.school_year_start_month)
     segments = analytics.aggregate(rows, filters.bin, instance.school_year_start_month)
     dates = [row[0] for row in rows]
@@ -216,7 +210,6 @@ def sessions_over_time(filters: metrics.Filters) -> JSONResponse:
                 "last": max(dates).isoformat() if dates else None,
                 "period_from": period_from.isoformat() if period_from else None,
                 "period_to": period_to.isoformat() if period_to else None,
-                "data_as_of": data_as_of,
                 "totals": totals.__dict__,
             },
         }
