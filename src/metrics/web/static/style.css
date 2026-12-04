@@ -1061,11 +1061,16 @@ table.mun input[type="number"] { width: 90px; }
 .weeks li { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; }
 .weeks-label { font-weight: 600; font-size: 0.9rem; }
 .weeks .workload-label { min-width: 15.5rem; }
+/* Phones (WM-189): the week and its hours on one line, the bar right under them, and more room
+   between weeks than inside one, so a label cannot be read as belonging to the next bar. */
 @media (max-width: 640px) {
-  .weeks li { grid-template-columns: 4rem minmax(0, 1fr); }
-  .weeks-note { grid-column: 2; }
-  .weeks .workload { flex-wrap: wrap; }
-  .weeks .workload-label { min-width: 0; white-space: normal; }
+  .weeks { gap: 16px; }
+  .weeks li { grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; }
+  .weeks .workload { display: contents; }
+  .weeks-label { grid-row: 1; align-self: baseline; }
+  .weeks .workload-label { grid-row: 1; grid-column: 2; justify-self: end; align-self: baseline; min-width: 0; white-space: normal; text-align: right; }
+  .weeks .workload-bar { grid-row: 2; grid-column: 1 / -1; }
+  .weeks-note { grid-column: 1 / -1; }
 }
 
 /* Calendar: a table per week with one row (lane) per person and one column per day; fixed layout,
