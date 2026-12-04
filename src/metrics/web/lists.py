@@ -41,7 +41,7 @@ from metrics import charts, contacts, equipment, hints, lists
 from metrics.db import CONFIRMED, MERGED, PROPOSED, Contact, get_sessionmaker, split_name
 from metrics.instance import get_instance
 from metrics.web import public, sessions
-from metrics.web.common import TIMEZONE, current_login, page, templates
+from metrics.web.common import TIMEZONE, FormBody, current_login, page, templates
 
 router = APIRouter()
 
@@ -73,8 +73,8 @@ def _kind(slug: str, people: bool = True) -> lists.Kind:
     return kind
 
 
-async def _form(request: Request) -> dict[str, str]:
-    form = parse_qs((await request.body()).decode(errors="replace"), keep_blank_values=True)
+def _form(body: bytes) -> dict[str, str]:
+    form = parse_qs(body.decode(errors="replace"), keep_blank_values=True)
     return {key: values[-1] for key, values in form.items()}
 
 
@@ -299,13 +299,13 @@ def list_page(kind: str, request: Request):
 
 
 @router.post("/stammdaten/{kind}", response_class=HTMLResponse)
-async def propose(kind: str, request: Request):
+def propose(kind: str, request: Request, body: FormBody):
     """A new proposed entry from the list page."""
-    return await propose_entry(request, _kind(kind, people=False))
+    return propose_entry(request, _kind(kind, people=False), body)
 
 
-async def propose_entry(request: Request, list_kind: lists.Kind):
-    form = await _form(request)
+def propose_entry(request: Request, list_kind: lists.Kind, body: bytes):
+    form = _form(body)
     with get_sessionmaker()() as session, session.begin():
         values, errors = lists.parse(list_kind, form, lists.school_types(session), new=True)
         if not errors:
@@ -325,12 +325,12 @@ async def propose_entry(request: Request, list_kind: lists.Kind):
 
 
 @router.post("/stammdaten/{kind}/{entry_id:int}", response_class=HTMLResponse)
-async def edit(kind: str, entry_id: int, request: Request):
-    return await edit_entry(request, _kind(kind, people=False), entry_id)
+def edit(kind: str, entry_id: int, request: Request, body: FormBody):
+    return edit_entry(request, _kind(kind, people=False), entry_id, body)
 
 
-async def edit_entry(request: Request, list_kind: lists.Kind, entry_id: int):
-    form = await _form(request)
+def edit_entry(request: Request, list_kind: lists.Kind, entry_id: int, body: bytes):
+    form = _form(body)
     login = current_login(request)
     with get_sessionmaker()() as session, session.begin():
         entry = _entry(session, list_kind, entry_id)
@@ -389,8 +389,8 @@ def _contact_refused(request: Request, place_id: int, form: dict, contact_id, er
 
 
 @router.post("/stammdaten/orte/{place_id:int}/kontakte", response_class=HTMLResponse)
-async def add_contact(place_id: int, request: Request):
-    form = await _form(request)
+def add_contact(place_id: int, request: Request, body: FormBody):
+    form = _form(body)
     with get_sessionmaker()() as session, session.begin():
         place = _place(session, place_id)
         values, errors = contacts.parse(form)
@@ -402,8 +402,8 @@ async def add_contact(place_id: int, request: Request):
 
 
 @router.post("/stammdaten/orte/{place_id:int}/kontakte/{contact_id:int}", response_class=HTMLResponse)
-async def edit_contact(place_id: int, contact_id: int, request: Request):
-    form = await _form(request)
+def edit_contact(place_id: int, contact_id: int, request: Request, body: FormBody):
+    form = _form(body)
     with get_sessionmaker()() as session, session.begin():
         contact = _contact(session, place_id, contact_id)
         values, errors = contacts.parse(form)
@@ -416,9 +416,9 @@ async def edit_contact(place_id: int, contact_id: int, request: Request):
 @router.post(
     "/stammdaten/orte/{place_id:int}/kontakte/{contact_id:int}/loeschen", response_class=HTMLResponse
 )
-async def delete_contact(place_id: int, contact_id: int, request: Request):
+def delete_contact(place_id: int, contact_id: int, request: Request, body: FormBody):
     """Delete a contact on request (the one sanctioned deletion of WM-141), after a confirmation."""
-    form = await _form(request)
+    form = _form(body)
     try:
         with get_sessionmaker()() as session, session.begin():
             contact = _contact(session, place_id, contact_id)
@@ -436,9 +436,9 @@ def _decision(request: Request, kind: lists.Kind, entry_id: int, error: lists.Li
 
 
 @router.post("/stammdaten/formate/{entry_id:int}/material", response_class=HTMLResponse)
-async def format_needs(entry_id: int, request: Request):
+def format_needs(entry_id: int, request: Request, body: FormBody):
     """What a format usually needs (WM-140); new Termine of the format copy it."""
-    form = await _form(request)
+    form = _form(body)
     login = current_login(request)
     errors: list[str] = []
     try:
@@ -455,9 +455,9 @@ async def format_needs(entry_id: int, request: Request):
 
 
 @router.post("/stammdaten/{kind}/{entry_id:int}/bestaetigen", response_class=HTMLResponse)
-async def confirm(kind: str, entry_id: int, request: Request):
+def confirm(kind: str, entry_id: int, request: Request, body: FormBody):
     list_kind = _kind(kind)
-    form = await _form(request)
+    form = _form(body)
     try:
         with get_sessionmaker()() as session, session.begin():
             entry = _entry(session, list_kind, entry_id)
@@ -469,9 +469,9 @@ async def confirm(kind: str, entry_id: int, request: Request):
 
 
 @router.post("/stammdaten/{kind}/{entry_id:int}/zusammenfuehren", response_class=HTMLResponse)
-async def merge(kind: str, entry_id: int, request: Request):
+def merge(kind: str, entry_id: int, request: Request, body: FormBody):
     list_kind = _kind(kind)
-    form = await _form(request)
+    form = _form(body)
     try:
         with get_sessionmaker()() as session, session.begin():
             entry = _entry(session, list_kind, entry_id)
@@ -486,9 +486,9 @@ async def merge(kind: str, entry_id: int, request: Request):
 
 
 @router.post("/stammdaten/{kind}/{entry_id:int}/ablehnen", response_class=HTMLResponse)
-async def reject(kind: str, entry_id: int, request: Request):
+def reject(kind: str, entry_id: int, request: Request, body: FormBody):
     list_kind = _kind(kind)
-    form = await _form(request)
+    form = _form(body)
     try:
         with get_sessionmaker()() as session, session.begin():
             entry = _entry(session, list_kind, entry_id)
@@ -513,13 +513,13 @@ def _excludable(slug: str) -> lists.Kind:
 
 
 @router.post("/stammdaten/{kind}/{entry_id:int}/ausschliessen", response_class=HTMLResponse)
-async def exclude(kind: str, entry_id: int, request: Request):
+def exclude(kind: str, entry_id: int, request: Request, body: FormBody):
     """Admin: exclude an entry with a reason, and the proposed Formate and Orte ticked in `mit`
     (`<liste>:<id>`, each with its own Verlauf row). Only what the proposal offers can be ticked."""
     list_kind = _excludable(kind)
-    body = parse_qs((await request.body()).decode(errors="replace"), keep_blank_values=True)
-    reason = (body.get("reason") or [""])[-1]
-    ticked = set(body.get("mit", []))
+    form = parse_qs(body.decode(errors="replace"), keep_blank_values=True)
+    reason = (form.get("reason") or [""])[-1]
+    ticked = set(form.get("mit", []))
     by = _who(request)
     try:
         with get_sessionmaker()() as session, session.begin():
@@ -544,10 +544,10 @@ async def exclude(kind: str, entry_id: int, request: Request):
 
 
 @router.post("/stammdaten/{kind}/{entry_id:int}/aufnehmen", response_class=HTMLResponse)
-async def include(kind: str, entry_id: int, request: Request):
+def include(kind: str, entry_id: int, request: Request, body: FormBody):
     """Admin: take an excluded entry back in, with a reason; its Termine count again."""
     list_kind = _excludable(kind)
-    form = await _form(request)
+    form = _form(body)
     try:
         with get_sessionmaker()() as session, session.begin():
             entry = _entry(session, list_kind, entry_id)
@@ -665,11 +665,11 @@ def picker(kind: str, request: Request):
 
 
 @router.post("/stammdaten/{kind}/auswahl", response_class=HTMLResponse)
-async def picker_propose(kind: str, request: Request):
+def picker_propose(kind: str, request: Request, body: FormBody):
     """Propose a new entry from the picker; the answer is the picker with the new entry selected."""
     list_kind = _kind(kind)
     field = request.query_params.get("feld") or ""
-    form = await _form(request)
+    form = _form(body)
     prefix = f"neu-{field}-"
     values_text = {key[len(prefix) :]: value for key, value in form.items() if key.startswith(prefix)}
     with get_sessionmaker()() as session, session.begin():

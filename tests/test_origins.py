@@ -17,7 +17,7 @@ from metrics.db import (
     Format,
     Place,
 )
-from tests.test_web import _client, _noop
+from tests.test_web import _client
 
 TODAY = date(2026, 11, 16)
 
@@ -148,7 +148,7 @@ def test_project_page_shows_the_origin_map_only_when_the_context_asks(termine, m
     client = _client(monkeypatch)
     from metrics.web import login
 
-    monkeypatch.setattr(login.asyncio, "sleep", lambda _: _noop())
+    monkeypatch.setattr(login, "WRONG_PASSWORD_DELAY", 0)
     client.post("/login", data={"password": "richtiges-passwort"}, follow_redirects=False)
     termine.commit()
 

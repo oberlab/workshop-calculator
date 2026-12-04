@@ -6,7 +6,7 @@ import pytest
 
 from metrics import auth
 from metrics.web import login, public, security
-from tests.test_web import OIDC, _client, _fake_provider, _noop, _oidc_login
+from tests.test_web import OIDC, _client, _fake_provider, _oidc_login
 
 
 def _form_post(client, origin="http://testserver", token="echt", cookie="echt", **data):
@@ -117,7 +117,7 @@ def test_session_cookie_is_secure_over_https(monkeypatch):
 
 
 def test_login_rate_limit(monkeypatch):
-    monkeypatch.setattr(login.asyncio, "sleep", lambda _: _noop())
+    monkeypatch.setattr(login, "WRONG_PASSWORD_DELAY", 0)
     client = _client(monkeypatch)
     codes = [client.post("/login", data={"password": "falsch"}).status_code for _ in range(12)]
     assert codes[:10] == [401] * 10 and codes[10:] == [429, 429]

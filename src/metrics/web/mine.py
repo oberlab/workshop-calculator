@@ -20,7 +20,7 @@ from metrics import auth, hints
 from metrics.db import Appointment, get_sessionmaker
 from metrics.planning import after, mine, workflow
 from metrics.planning.workflow import FormError
-from metrics.web.common import MONTHS, current_login, page, today
+from metrics.web.common import MONTHS, FormBody, current_login, page, today
 from metrics.web.planning import _form, _me, _municipalities
 
 router = APIRouter()
@@ -111,8 +111,8 @@ def after_course(appointment_id: int, request: Request):
 
 
 @router.post("/mein-bereich/nach-dem-kurs/{appointment_id:int}", response_class=HTMLResponse)
-async def save_after_course(appointment_id: int, request: Request):
-    form = await _form(request)
+def save_after_course(appointment_id: int, request: Request, body: FormBody):
+    form = _form(body)
     with get_sessionmaker()() as session:
         t = _termin(session, appointment_id)
         try:

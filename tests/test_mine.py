@@ -191,14 +191,10 @@ def test_a_login_without_a_person_sees_how_to_get_linked(world, monkeypatch):
     assert "noch keiner Person zugeordnet" in html and "Seite „Personen“" in html
     assert 'id="aufgaben"' not in html
     shared = _client(monkeypatch)
-    monkeypatch.setattr("metrics.web.login.asyncio.sleep", lambda _: _noop())
+    monkeypatch.setattr("metrics.web.login.WRONG_PASSWORD_DELAY", 0)
     login = shared.post("/login", data={"password": "richtiges-passwort"}, follow_redirects=False)
     assert login.headers["location"] == "/mein-bereich"
     assert "gemeinsamen Team-Passwort" in shared.get("/mein-bereich").text
-
-
-async def _noop():
-    return None
 
 
 def test_mein_bereich_and_kalender_need_a_login(monkeypatch):

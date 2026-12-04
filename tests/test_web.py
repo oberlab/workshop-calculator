@@ -220,7 +220,7 @@ def test_analysis_page_redirects_to_login(client):
 
 
 def test_password_login(client, monkeypatch):
-    monkeypatch.setattr(login.asyncio, "sleep", lambda _: _noop())
+    monkeypatch.setattr(login, "WRONG_PASSWORD_DELAY", 0)
     failed = client.post("/login", data={"password": "falsch"}, follow_redirects=False)
     assert failed.status_code == 401
     assert auth.COOKIE_NAME not in failed.cookies
@@ -245,7 +245,7 @@ def test_team_sidebar_and_project_page(db, instance, client, monkeypatch):
 
     store.seed_reference(db, instance)  # the project pages come from the contexts (WM-101)
     db.commit()
-    monkeypatch.setattr(login.asyncio, "sleep", lambda _: _noop())
+    monkeypatch.setattr(login, "WRONG_PASSWORD_DELAY", 0)
     client.post("/login", data={"password": "richtiges-passwort"}, follow_redirects=False)
     html = client.get("/").text
     assert 'href="/analyse"' in html and 'href="/projekte/projekt-a"' in html
@@ -266,10 +266,6 @@ def test_team_sidebar_and_project_page(db, instance, client, monkeypatch):
 def test_team_pages_redirect_to_login(client, path):
     response = client.get(path, follow_redirects=False)
     assert (response.status_code, response.headers["location"]) == (303, "/login")
-
-
-async def _noop():
-    return None
 
 
 def test_auth_off_opens_internal_endpoints(monkeypatch):

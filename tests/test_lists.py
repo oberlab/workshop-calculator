@@ -24,7 +24,7 @@ from metrics.db import (
     Proposal,
 )
 from metrics.ingest import store
-from tests.test_web import OIDC, _client, _fake_provider, _noop, _oidc_login
+from tests.test_web import OIDC, _client, _fake_provider, _oidc_login
 
 TODAY = dt.date(2026, 11, 13)
 
@@ -334,7 +334,7 @@ def test_oidc_login_links_the_person(seeded, monkeypatch):
 
 
 def _team(monkeypatch):
-    monkeypatch.setattr("metrics.web.login.asyncio.sleep", lambda _: _noop())
+    monkeypatch.setattr("metrics.web.login.WRONG_PASSWORD_DELAY", 0)
     client = _client(monkeypatch)
     assert (
         client.post("/login", data={"password": "richtiges-passwort"}, follow_redirects=False).status_code

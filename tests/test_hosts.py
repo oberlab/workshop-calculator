@@ -6,7 +6,7 @@ import pytest
 from metrics import auth, config, logins
 from metrics.web import access, login
 from metrics.web import app as web
-from tests.test_web import ISSUER, OIDC, _client, _fake_provider, _noop
+from tests.test_web import ISSUER, OIDC, _client, _fake_provider
 
 FRONT = "http://zahlen.example.org"
 TEAM = "http://testserver"  # the test client's own address
@@ -21,7 +21,7 @@ def _front_client(monkeypatch, **overrides):
 
 
 def _log_in(client, monkeypatch):
-    monkeypatch.setattr(login.asyncio, "sleep", lambda _: _noop())
+    monkeypatch.setattr(login, "WRONG_PASSWORD_DELAY", 0)
     client.post("/login", data={"password": "richtiges-passwort"}, follow_redirects=False)
 
 
