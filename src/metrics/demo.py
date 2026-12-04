@@ -98,6 +98,7 @@ LEFT_EMPTY = {
     "job_runs": "written by the scheduler",
     "absences": "written by the Kimai job (try it with `metrics fake-kimai`)",
     "login_sessions": "written at login",
+    "form_tokens": "written when a form is sent",
 }
 
 # --- The invented world ---------------------------------------------------------------------------

@@ -50,7 +50,7 @@
 
 <div class="course-layout">
   <div class="course-main">
-    <form id="course-form" class="course-form" method="post" action="{% if new %}/planung/neu{% else %}/planung/{{ course.id }}{% endif %}" data-course="{{ t.id or '' }}"{% if unsaved %} data-unsaved{% endif %} data-school-places='{{ school_places|tojson|forceescape }}'><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <form id="course-form" class="course-form" method="post" action="{% if new %}/planung/neu{% else %}/planung/{{ course.id }}{% endif %}" data-course="{{ t.id or '' }}"{% if unsaved %} data-unsaved{% endif %} data-school-places='{{ school_places|tojson|forceescape }}'>{{ form_fields(csrf_token) }}
       {% if not new %}<input type="hidden" name="termin" value="{{ t.id }}">{% endif %}
 
       <section class="panel">
@@ -240,7 +240,7 @@
 
     {% if not workload_on %}{# the Arbeitszeit panel is off (WM-172) #}
     {% elif not form_on and "workload" in editable %}
-    <form method="post" action="/planung/{{ course.id }}/aktion"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <form method="post" action="/planung/{{ course.id }}/aktion">{{ form_fields(csrf_token) }}
       <input type="hidden" name="action" value="workload"><input type="hidden" name="termin" value="{{ t.id }}">
       {% call workload_panel(true) %}{{ ui.button("Speichern", type="submit", kind="secondary", size="sm") }}{% endcall %}
     </form>
@@ -258,7 +258,7 @@
     {% set add_termine %}
     <details class="add-termine" id="termine-hinzufuegen"{% if add %} open{% endif %}>
       <summary class="btn btn-secondary btn-sm">+ Termine hinzufügen</summary>
-      <form method="post" action="/planung/{{ course.id }}/termine" class="add-form" data-add-termine><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <form method="post" action="/planung/{{ course.id }}/termine" class="add-form" data-add-termine>{{ form_fields(csrf_token) }}
         <input type="hidden" name="termin" value="{{ t.id }}">
         <fieldset class="kinds">
           <legend class="field-label">Wie</legend>
@@ -312,12 +312,12 @@
 
       <h3 class="field-label">Alle Termine</h3>
       <div class="row bulk">
-        <form method="post" action="/planung/{{ course.id }}/alle" class="action"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <form method="post" action="/planung/{{ course.id }}/alle" class="action">{{ form_fields(csrf_token) }}
           <input type="hidden" name="action" value="confirm"><input type="hidden" name="termin" value="{{ t.id }}">
           {{ ui.button("Alle bestätigen (" ~ series.to_confirm|length ~ ")", type="submit", kind="secondary", size="sm", attrs={"disabled": none if series.to_confirm else true}) }}
         </form>
         {% if calendar.on %}
-        <form method="post" action="/planung/{{ course.id }}/alle" class="action"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <form method="post" action="/planung/{{ course.id }}/alle" class="action">{{ form_fields(csrf_token) }}
           <input type="hidden" name="action" value="calendar"><input type="hidden" name="termin" value="{{ t.id }}">
           {{ ui.button("Bestätigte in den Kalender (" ~ series.to_enter|length ~ ")", type="submit", kind="secondary", size="sm", attrs={"disabled": none if series.to_enter else true}) }}
         </form>
@@ -326,7 +326,7 @@
       {% if series.remaining %}
       <details class="danger">
         <summary>Restliche absagen …</summary>
-        <form method="post" action="/planung/{{ course.id }}/alle"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <form method="post" action="/planung/{{ course.id }}/alle">{{ form_fields(csrf_token) }}
           <input type="hidden" name="action" value="cancel"><input type="hidden" name="termin" value="{{ t.id }}">
           <p class="help">Betrifft die {{ series.remaining|length }} Termine ab heute: bestätigte werden abgesagt (der Kalendereintrag wird abgesagt, nicht gelöscht).</p>
           {{ ui.field("Grund", "reason", type="textarea", required=true, attrs={"rows": 2, "required": true}) }}
@@ -344,7 +344,7 @@
       <details class="step merge" id="zusammenfuehren"{% if merge.open or errors %} open{% endif %}>
         <summary>Mit anderen Kursen zusammenführen …</summary>
         {% if merge.candidates %}
-        <form method="post" action="/planung/{{ course.id }}/zusammenfuehren"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <form method="post" action="/planung/{{ course.id }}/zusammenfuehren">{{ form_fields(csrf_token) }}
           <input type="hidden" name="termin" value="{{ t.id }}">
           <p class="help">Kurse mit gleichem Format, Kontext und Ort und Terminen bis {{ merge.weeks }} Wochen vor oder nach diesem Kurs. Ihre Termine kommen in diesen Kurs (Kurs {{ course.id }}), die leeren Kurse werden gelöscht (bleiben im Verlauf). Abgeschlossene Termine zählen weiter wie bisher; offene übernehmen die Angaben dieses Kurses.</p>
           <ul class="merge-list">
@@ -378,7 +378,7 @@
       <p class="help">Der Termin zählt in den Kennzahlen und ist gesperrt. Eine Korrektur gilt erst, wenn ein Admin sie unter „Prüfen“ bestätigt; bis dahin ändert sich nichts.</p>
       <details class="add-termine">
         <summary class="btn btn-secondary btn-sm">Korrektur vorschlagen …</summary>
-        <form method="post" action="/planung/{{ course.id }}/korrektur" class="add-form"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <form method="post" action="/planung/{{ course.id }}/korrektur" class="add-form">{{ form_fields(csrf_token) }}
           <input type="hidden" name="termin" value="{{ t.id }}">
           <h3 class="field-label">Eckdaten <span class="section-note">gelten nur für diesen Termin</span></h3>
           <div class="fields">
@@ -478,7 +478,7 @@
         </div>
         <details class="danger">
           <summary>Löschen …</summary>
-          <form method="post" action="/planung/{{ course.id }}/aktion"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <form method="post" action="/planung/{{ course.id }}/aktion">{{ form_fields(csrf_token) }}
             <input type="hidden" name="action" value="delete"><input type="hidden" name="termin" value="{{ t.id }}">
             <label class="check"><input type="checkbox" name="really" value="1" required> Ja, diesen geplanten Termin löschen</label>
             <p class="help">Bleibt im Verlauf; ein Kalendereintrag wird abgesagt, nicht gelöscht.</p>
@@ -487,13 +487,13 @@
         </details>
       {% elif t.stage == "Bestätigt" %}
         <p class="help">Wird am Tag nach dem Termin automatisch „durchgeführt“.{% if t.calendar_uid %} Zurück zu „Geplant“ sagt den Kalendereintrag ab.{% endif %}</p>
-        <form method="post" action="/planung/{{ course.id }}/aktion" class="action"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <form method="post" action="/planung/{{ course.id }}/aktion" class="action">{{ form_fields(csrf_token) }}
           <input type="hidden" name="action" value="back"><input type="hidden" name="termin" value="{{ t.id }}">
           {{ ui.button("Zurück zu „Geplant“", type="submit", kind="secondary") }}
         </form>
         <details class="danger">
           <summary>Absagen …</summary>
-          <form method="post" action="/planung/{{ course.id }}/aktion"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <form method="post" action="/planung/{{ course.id }}/aktion">{{ form_fields(csrf_token) }}
             <input type="hidden" name="action" value="cancel"><input type="hidden" name="termin" value="{{ t.id }}">
             {{ ui.field("Grund", "reason", type="textarea", required=true, attrs={"rows": 2, "required": true}) }}
             {{ ui.button("Termin absagen", type="submit", kind="danger") }}
@@ -510,7 +510,7 @@
         {% endif %}
         <p class="help">„Final bestätigen“ übernimmt den Termin in die Kennzahlen; danach sind an ihm nur noch „Abgerechnet“ und die Arbeitszeit-Werte des Kurses änderbar. Ändern sich später die Eckdaten des Kurses, behält er seine Angaben.</p>
         {% if t.date and t.date >= today %}
-        <form method="post" action="/planung/{{ course.id }}/aktion" class="action"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <form method="post" action="/planung/{{ course.id }}/aktion" class="action">{{ form_fields(csrf_token) }}
           <input type="hidden" name="action" value="undone"><input type="hidden" name="termin" value="{{ t.id }}">
           {{ ui.button("Zurück zu „Bestätigt“", type="submit", kind="secondary") }}
         </form>
@@ -524,7 +524,7 @@
           <ul class="problems">{% for label, old, new in rows %}<li>{{ label }}: <del>{{ old or "leer" }}</del> → {{ new or "leer" }}</li>{% endfor %}</ul>
         </div>
         {% endfor %}
-        <form method="post" action="/planung/{{ course.id }}/aktion" class="action"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <form method="post" action="/planung/{{ course.id }}/aktion" class="action">{{ form_fields(csrf_token) }}
           <input type="hidden" name="action" value="billed"><input type="hidden" name="termin" value="{{ t.id }}">
           <label class="check"><input type="checkbox" name="billed" value="1"{% if t.billed %} checked{% endif %}> Abgerechnet</label>
           {{ ui.button("Speichern", type="submit", kind="secondary", size="sm") }}
@@ -535,7 +535,7 @@
       {% if split %}
       <details class="step">
         <summary>Neue Gruppe ab diesem Termin …</summary>
-        <form method="post" action="/planung/{{ course.id }}/aktion"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <form method="post" action="/planung/{{ course.id }}/aktion">{{ form_fields(csrf_token) }}
           <input type="hidden" name="action" value="split"><input type="hidden" name="termin" value="{{ t.id }}">
           <p class="help">{% if split|length == 1 %}Dieser Termin wird ein eigener Kurs{% else %}Dieser und alle folgenden Termine ({{ split|length }}) werden ein eigener Kurs{% endif %} mit denselben Angaben. Die Terminnummern beginnen dort wieder bei 1, die Teilnehmenden zählen neu. Klasse/Alter danach im neuen Kurs anpassen.</p>
           {{ ui.button("Neue Gruppe anlegen", type="submit", kind="secondary") }}
@@ -560,7 +560,7 @@
             {% else %}
             <details class="queue-accept">
               <summary>Akzeptieren</summary>
-              <form method="post" action="/planung/{{ course.id }}/akzeptieren"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+              <form method="post" action="/planung/{{ course.id }}/akzeptieren">{{ form_fields(csrf_token) }}
                 <input type="hidden" name="termin" value="{{ t.id }}"><input type="hidden" name="regel" value="{{ h.rule }}"><input type="hidden" name="schluessel" value="{{ h.key or '' }}">
                 {% set needs_reason = h.level != "Info" %}{{ ui.field("Grund" if needs_reason else "Grund (optional)", "grund", type="textarea", required=needs_reason, help="Der Hinweis zählt dann nicht mehr, bleibt aber sichtbar.", attrs={"rows": 2, "required": true if needs_reason else none}) }}
                 {{ ui.button("Akzeptieren", type="submit", kind="secondary", size="sm") }}
@@ -602,7 +602,7 @@
         {% else %}<p class="help">Steht im Kalender{% if t.calendar_checked_at %}, zuletzt geprüft {{ t.calendar_checked_at.astimezone(timezone).strftime("%d.%m. %H:%M") }}{% endif %}.</p>{% endif %}
       {% endif %}
       {% if t.stage in calendar.stages %}
-      <form method="post" action="/planung/{{ course.id }}/aktion" class="action"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <form method="post" action="/planung/{{ course.id }}/aktion" class="action">{{ form_fields(csrf_token) }}
         <input type="hidden" name="action" value="calendar"><input type="hidden" name="termin" value="{{ t.id }}">
         {% if t.calendar_uid and t.calendar_state == "outdated" %}{{ ui.button("Kalender aktualisieren", type="submit") }}
         {% elif t.calendar_uid and t.calendar_state not in ("missing", "pending") %}{{ ui.button("Im Kalender eingetragen", type="submit", kind="secondary", attrs={"disabled": true}) }}

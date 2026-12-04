@@ -837,6 +837,26 @@ class SlackMessage(Base):
     sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class FormToken(Base):
+    """One sent form (WM-186): the one-time token every rendered form carries next to the CSRF token.
+
+    The row is written in a transaction that stays open while the form's request runs and is
+    committed with the request's result (`status`, the redirect `location`), so a second request with
+    the same token waits for the first and then answers with its result instead of acting again. A
+    request that fails leaves no row. No personal data: a random token, the path and the redirect.
+    """
+
+    __tablename__ = "form_tokens"
+
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    path: Mapped[str] = mapped_column(Text)
+    status: Mapped[int | None] = mapped_column(Integer)
+    location: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[dt.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True
+    )
+
+
 class ImportRun(Base):
     """One legacy or baseline load, shown as the data timestamp on the page."""
 

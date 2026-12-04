@@ -44,11 +44,11 @@
         {% for label, old, new in c.changes %}<tr><th scope="row">{{ label }}</th><td><del>{{ old or "leer" }}</del></td><td>{{ new or "leer" }}</td></tr>{% endfor %}
         {% endcall %}
         <div class="row">
-          <form method="post" action="/pruefen/korrektur/bestaetigen" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="vorschlag" value="{{ c.proposal.id }}">{{ ui.button("Bestätigen und übernehmen", type="submit", size="sm") }}</form>
+          <form method="post" action="/pruefen/korrektur/bestaetigen" class="inline">{{ form_fields(csrf_token) }}<input type="hidden" name="vorschlag" value="{{ c.proposal.id }}">{{ ui.button("Bestätigen und übernehmen", type="submit", size="sm") }}</form>
         </div>
         <details class="queue-accept">
           <summary>Ablehnen …</summary>
-          <form method="post" action="/pruefen/korrektur/ablehnen"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="vorschlag" value="{{ c.proposal.id }}">
+          <form method="post" action="/pruefen/korrektur/ablehnen">{{ form_fields(csrf_token) }}<input type="hidden" name="vorschlag" value="{{ c.proposal.id }}">
             {{ ui.field("Grund", "grund", type="textarea", required=true, help="Der Termin bleibt, wie er ist; der Grund steht im Verlauf.", attrs={"rows": 2, "required": true}) }}
             <div class="row">{{ ui.button("Ablehnen", type="submit", kind="secondary", size="sm") }}</div>
           </form>
@@ -65,7 +65,7 @@
 {% if calendar_on or orphans or ignored %}
 {% call ui.panel("Kalender ohne Termin", orphans|length, id="kalender") %}
   <p class="help">Einträge ab heute im Kurskalender, zu denen es keinen Termin gibt. Die App löscht nie Kalendereinträge: aus dem Eintrag einen Kurs anlegen oder ihn nicht mehr melden.</p>
-  <form method="post" action="/pruefen/kalender/pruefen"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">{{ ui.button("Kalender jetzt prüfen", type="submit", kind="secondary", size="sm") }}</form>
+  <form method="post" action="/pruefen/kalender/pruefen">{{ form_fields(csrf_token) }}{{ ui.button("Kalender jetzt prüfen", type="submit", kind="secondary", size="sm") }}</form>
   {% if orphans %}
   {% call ui.table(["Tag", "Zeit", "Titel", "Ort", ""], caption="Kalendereinträge ohne Termin") %}
   {% for o in orphans %}
@@ -75,8 +75,8 @@
     <td>{{ o.summary }}</td>
     <td>{{ o.location or "–" }}</td>
     <td class="nowrap">
-      <form method="post" action="/pruefen/kalender/kurs" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="uid" value="{{ o.uid }}">{{ ui.button("Kurs anlegen", type="submit", size="sm") }}</form>
-      <form method="post" action="/pruefen/kalender/ignorieren" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="uid" value="{{ o.uid }}">{{ ui.button("Nicht mehr melden", type="submit", kind="secondary", size="sm") }}</form>
+      <form method="post" action="/pruefen/kalender/kurs" class="inline">{{ form_fields(csrf_token) }}<input type="hidden" name="uid" value="{{ o.uid }}">{{ ui.button("Kurs anlegen", type="submit", size="sm") }}</form>
+      <form method="post" action="/pruefen/kalender/ignorieren" class="inline">{{ form_fields(csrf_token) }}<input type="hidden" name="uid" value="{{ o.uid }}">{{ ui.button("Nicht mehr melden", type="submit", kind="secondary", size="sm") }}</form>
     </td>
   </tr>
   {% endfor %}
@@ -141,7 +141,7 @@
         {% else %}
         <details class="queue-accept">
           <summary>Akzeptieren</summary>
-          <form method="post" action="/pruefen/akzeptieren"><input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <form method="post" action="/pruefen/akzeptieren">{{ form_fields(csrf_token) }}
             <input type="hidden" name="termin" value="{{ t.id }}"><input type="hidden" name="regel" value="{{ h.rule }}"><input type="hidden" name="schluessel" value="{{ h.key or '' }}"><input type="hidden" name="zurueck" value="{{ filter_query }}">
             {% set needs_reason = h.level != "Info" %}{{ ui.field("Grund" if needs_reason else "Grund (optional)", "grund", type="textarea", required=needs_reason, help="Der Hinweis zählt dann nicht mehr, bleibt aber als akzeptiert sichtbar.", attrs={"required": true if needs_reason else none}) }}
             <div class="row">{{ ui.button("Akzeptieren", type="submit", kind="secondary", size="sm") }}</div>

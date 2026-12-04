@@ -13,7 +13,7 @@
         <td>{{ "Admin" if p.admin else "Team" }}</td>
         <td>{{ p.sessions }}</td>
         <td>{{ p.last_seen }}</td>
-        <td><form method="post" action="/stammdaten/personen/abmelden" class="inline"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="subject" value="{{ p.subject }}"><button class="btn btn-secondary btn-sm" type="submit">Überall abmelden</button></form></td>
+        <td><form method="post" action="/stammdaten/personen/abmelden" class="inline">{{ form_fields(csrf_token) }}<input type="hidden" name="subject" value="{{ p.subject }}"><button class="btn btn-secondary btn-sm" type="submit">Überall abmelden</button></form></td>
       </tr>
       {% endfor %}
     </tbody>
