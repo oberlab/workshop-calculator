@@ -17,7 +17,7 @@
     {% else %}<li>{{ o.termine|length }} von {{ course.appointments|length }} Terminen des Kurses „{{ title }}“; die übrigen werden neu nummeriert.</li>{% endif %}
     <li>Termine nach Phase: {% for stage, n in o.by_stage %}{{ n }} {{ stage }}{{ ", " if not loop.last }}{% endfor %}.</li>
     <li>Eingetragene Teilnehmende: {{ o.participants }}{% if not o.closed %} (zählen nicht in den Kennzahlen, kein Termin ist abgeschlossen){% endif %}.</li>
-    <li>Kalender: {% if o.calendar %}die Einträge von {{ o.calendar }} {{ "Termin" if o.calendar == 1 else "Terminen" }} werden abgesagt, nicht gelöscht (Eingeladene erhalten die Absage; schon abgesagte bleiben, wie sie sind).{% else %}kein Termin hat einen Kalendereintrag.{% endif %}</li>
+    <li>Kalender: {% if o.calendar %}die Einträge von {{ o.calendar }} {{ "Termin" if o.calendar == 1 else "Terminen" }} werden entfernt: „Geplant“-Einträge und die Einträge im öffentlichen und internen Oberlab-Kalender werden gelöscht; Einträge mit Einladungen werden abgesagt, damit die Eingeladenen die Absage erhalten.{% else %}kein Termin hat einen Kalendereintrag.{% endif %}</li>
     <li>Team, Material, Hinweise und offene Korrekturen der Termine fallen mit weg; der Verlauf behält jeden Termin mit Grund.</li>
   </ul>
 

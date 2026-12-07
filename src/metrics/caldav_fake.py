@@ -10,8 +10,9 @@ an outbox instead of mailing them:
 - `CANCEL` to an attendee taken out of the event, and to everyone when the event is cancelled.
 
 `GET /_outbox` shows the outbox as JSON; `POST /_antwort?uid=..&email=..&partstat=DECLINED` plays
-an attendee's answer (the organizer's copy gets the PARTSTAT, as with Nextcloud). `DELETE` is
-refused and counted: the app never deletes events. PUT honours `If-None-Match: *` and `If-Match`.
+an attendee's answer (the organizer's copy gets the PARTSTAT, as with Nextcloud). `DELETE` removes
+the event and is counted (the app deletes only events that invite nobody, WM-192, so nothing is
+sent). PUT honours `If-None-Match: *` and `If-Match`.
 """
 
 import argparse
@@ -158,9 +159,12 @@ def _handler(calendar: FakeCalendar, auth: str | None):
             self._send(204 if existing else 201, headers={"ETag": etag})
 
         def do_DELETE(self) -> None:  # noqa: N802
-            if self._allowed():
+            if not self._allowed():
+                return
+            with calendar.lock:
                 calendar.deletes += 1
-                self._send(403, "The app never deletes events.")
+                found = calendar.objects.pop(self.path.removeprefix(PREFIX), None)
+            self._send(204 if found else 404)
 
         def do_REPORT(self) -> None:  # noqa: N802
             if not self._allowed():

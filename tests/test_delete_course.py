@@ -81,8 +81,9 @@ def _rows(db, table: str, row_id: int) -> list[HistoryEntry]:
 
 def test_done_when_an_admin_deletes_an_app_course(world, fake, public, monkeypatch):
     """Geplant, Bestätigt and Abgesagt Termine: the confirmation lists them, the deletion cancels the
-    calendar events (internal and public), the Verlauf names each Termin and the reason, a team
-    member gets 403, the old address a 404 note, and the figures stay the same."""
+    calendar events with attendees and deletes the public copies (WM-192), the Verlauf names each
+    Termin and the reason, a team member gets 403, the old address a 404 note, and the figures stay
+    the same."""
     from tests.test_lists import _admin, _team
 
     db = world.db
@@ -124,7 +125,7 @@ def test_done_when_an_admin_deletes_an_app_course(world, fake, public, monkeypat
     text = confirm.text
     assert f"Kurs {course.id} löschen" in text
     assert "1 Geplant, 1 Bestätigt, 1 Abgesagt" in text
-    assert "die Einträge von 2 Terminen werden abgesagt" in text
+    assert "die Einträge von 2 Terminen werden entfernt" in text
     assert "Die Kennzahlen gehen zurück" not in text
     assert all(f'name="loeschen" value="{i}"' in text for i in ids)
     assert db.get(Course, course.id) is not None  # nothing happens before the confirmation
@@ -150,12 +151,13 @@ def test_done_when_an_admin_deletes_an_app_course(world, fake, public, monkeypat
         assert gone.old_value == summaries[i]
     (row,) = [h for h in _rows(db, "courses", course_id) if (h.reason or "").startswith("Kurs gelöscht")]
     assert row.reason == "Kurs gelöscht: doppelt angelegt" and "3 Termine" in row.old_value
-    # Calendar: cancelled, never deleted; the public mirror too; the team is told for the confirmed one.
+    # Calendar: events with attendees cancelled (the team is told for the confirmed one; the
+    # Abgesagt one stays as it is); the public copy invites nobody and is deleted (WM-192).
     event = fake.event(uids[ids[1]])
     assert event.status == "CANCELLED" and event.description.startswith("Termin gelöscht.")
     assert fake.event(uids[ids[2]]).status == "CANCELLED"
-    assert public.event(f"{uids[ids[1]]}-oeffentlich").status == "CANCELLED"
-    assert fake.deletes == public.deletes == 0
+    assert public.event(f"{uids[ids[1]]}-oeffentlich") is None
+    assert fake.deletes == 0 and public.deletes == 2  # the Abgesagt Termin's cancelled copy too
     assert ("CANCEL", "kim@example.org", "Absage") in [(m.method, m.to, m.kind) for m in fake.outbox]
     assert _figures(db) == before
 

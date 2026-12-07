@@ -9,7 +9,10 @@ that `ORGANIZER` and one `ATTENDEE` per lead and support who has an e-mail addre
 schedules on its own (implicit scheduling, RFC 6638): it sends the invitation when the event is
 created, an update when it changes (time, place, title, team; `SEQUENCE` goes up), a cancellation
 to a person taken out of the team, and a cancellation to everyone when the event is set to
-`STATUS:CANCELLED`. The app never deletes an event: a cancelled or deleted Termin cancels it.
+`STATUS:CANCELLED`. A cancelled Termin cancels its event. A deleted Termin (WM-192, Alex 2026-12-07)
+cancels an event with attendees, so they are told, and deletes every event that invites nobody (its
+blocker, its alternatives' blockers, its mirror events), so nothing struck through is left behind
+(`remove_events`). Nothing else is ever deleted.
 Responses (PARTSTAT) are read back by the check and shown on the course page; a decline becomes a
 Wichtig hint (rule "einladung-abgelehnt").
 
@@ -67,8 +70,8 @@ The public calendar (`CALDAV_PUBLIC_URL`, same account; Alex, 2026-11-19, option
 an event whose context is marked "Im öffentlichen Kalender" (e.g. Ferienprogramm) also gets a
 second event there, with only the format, time, place and the context's name: no organizer, no
 attendees (so nobody is mailed), no internal link, no notes. It follows the internal event
-(`sync_mirror`): created with it, updated when it changes, cancelled (never deleted) when the Termin
-is cancelled, goes back to Geplant or is deleted, or when its context no longer asks for it. Its UID
+(`sync_mirror`): created with it, updated when it changes, cancelled when the Termin is cancelled or
+goes back to Geplant or when its context no longer asks for it, and deleted when the Termin is. Its UID
 is the internal UID plus `-oeffentlich`, so it needs no column of its own. A public calendar that is
 down never stops the internal one: the check (every 15 minutes) catches up.
 
@@ -439,6 +442,11 @@ class CalDavCalendar:
             headers["If-Match"] = etag
         self._request("PUT", f"{self.url}{event.uid}.ics", to_ics(event), headers)
 
+    def delete(self, uid: str) -> bool:
+        """Delete the event (only for events that invite nobody, WM-192); False if there was none."""
+        status, _, _ = self._request("DELETE", f"{self.url}{uid}.ics")
+        return status != 404
+
     def events(self, start: dt.date, end: dt.date) -> list[Event]:
         utc = lambda d: dt.datetime.combine(d, dt.time()).replace(tzinfo=LOCAL).astimezone(dt.UTC)  # noqa: E731
         body = f"""<?xml version="1.0" encoding="utf-8"?>
@@ -654,6 +662,7 @@ class Mirror:
     entered: tuple[str, str]  # (Verlauf reason, note for the page)
     updated: tuple[str, str]
     cancelled: tuple[str, str]
+    deleted: tuple[str, str]
     down: str  # the note when it cannot be reached
     name: str  # in the check's failures: the calendar,
     label: str  # and a Termin in it
@@ -678,6 +687,10 @@ PUBLIC = Mirror(
     entered=("in den öffentlichen Kalender eingetragen", "Im öffentlichen Kalender eingetragen."),
     updated=("öffentlicher Kalender aktualisiert", "Öffentlicher Kalender aktualisiert."),
     cancelled=("im öffentlichen Kalender abgesagt", "Im öffentlichen Kalender abgesagt."),
+    deleted=(
+        "aus dem öffentlichen Kalender gelöscht (Termin gelöscht)",
+        "Aus dem öffentlichen Kalender gelöscht.",
+    ),
     down="Der öffentliche Kalender ist nicht erreichbar; der Abgleich holt es nach.",
     name="öffentlicher Kalender",
     label="öffentlich",
@@ -691,6 +704,10 @@ MAKERSPACE = Mirror(
     entered=("in den internen Oberlab-Kalender eingetragen", "Im internen Oberlab-Kalender eingetragen."),
     updated=("interner Oberlab-Kalender aktualisiert", "Interner Oberlab-Kalender aktualisiert."),
     cancelled=("im internen Oberlab-Kalender abgesagt", "Im internen Oberlab-Kalender abgesagt."),
+    deleted=(
+        "aus dem internen Oberlab-Kalender gelöscht (Termin gelöscht)",
+        "Aus dem internen Oberlab-Kalender gelöscht.",
+    ),
     down="Der interne Oberlab-Kalender ist nicht erreichbar; der Abgleich holt es nach.",
     name="interner Oberlab-Kalender",
     label="intern",
@@ -734,10 +751,11 @@ def sync_mirror(
     mirror: Mirror, session: Session, t: Appointment, by: str, current=_UNREAD, gone: bool = False
 ) -> str | None:
     """Bring the Termin's event in a mirror calendar in line: there while the Termin is Bestätigt,
-    has an event and its flag asks for it; otherwise cancelled (never deleted). Returns what
+    has an event and its flag asks for it; otherwise cancelled (not deleted). Returns what
     happened, or None. `current`: the event as the check already read it (None: there is none).
-    `gone`: the Termin is about to be deleted (WM-187), so its mirror events are cancelled whatever
-    its stage. Raises CalendarError."""
+    `gone`: the Termin is about to be deleted (WM-187), so its mirror event is deleted whatever its
+    stage, cancelled or not (WM-192: it invites nobody, and a struck-through copy of a Termin that
+    no longer exists only misleads). Raises CalendarError."""
     calendar = mirror.calendar()
     uid = mirror.uid(t)
     if calendar is None or uid is None:
@@ -756,6 +774,9 @@ def sync_mirror(
             expected.sequence = actual.sequence + 1
             calendar.put(expected, etag=etag)
             reason, note = mirror.updated
+    elif gone and current is not None:
+        calendar.delete(uid)
+        reason, note = mirror.deleted
     elif not shown and current is not None and current[0].status != "CANCELLED":
         actual, etag = current
         calendar.put(replace(actual, status="CANCELLED", sequence=actual.sequence + 1), etag=etag)
@@ -1070,9 +1091,9 @@ def sync_alternatives(
     return " ".join(parts) or None
 
 
-def _cancel_alternatives(calendar: CalDavCalendar, t: Appointment) -> int:
-    """Cancel the blockers of the Termin's alternative dates (before it is deleted), also ones
-    still under the UID of v0.10.0."""
+def _delete_alternatives(calendar: CalDavCalendar, t: Appointment) -> int:
+    """Delete the blockers of the Termin's alternative dates (before it is deleted; they invite
+    nobody, WM-192), also ones still under the UID of v0.10.0 and ones already cancelled."""
     if not t.calendar_uid:
         return 0
     n = 0
@@ -1083,9 +1104,8 @@ def _cancel_alternatives(calendar: CalDavCalendar, t: Appointment) -> int:
     )
     for uid in dict.fromkeys(uids):
         found = calendar.get(uid)
-        if found and found[0].status != "CANCELLED":
-            calendar.put(replace(found[0], status="CANCELLED", sequence=found[0].sequence + 1), etag=found[1])
-            n += 1
+        if found and is_blocker(found[0]):
+            n += calendar.delete(uid)
     return n
 
 
@@ -1121,19 +1141,29 @@ def _cancel(calendar: CalDavCalendar, t: Appointment, note: str) -> bool:
     return True
 
 
-def cancel_event(
+def remove_events(
     session: Session, calendar: CalDavCalendar, t: Appointment, base: str, by: str
 ) -> str | None:
     """Before a Termin is deleted (a Geplant one, or any app Termin when an admin deletes Termine or a
-    course, WM-187): its event (blocker or not) is cancelled (attendees are told), not deleted; so are
-    its mirror events. An event that is already cancelled stays as it is."""
+    course, WM-187). WM-192 (Alex, 2026-12-07): events that invite nobody are deleted, so a deleted
+    Termin leaves nothing struck through behind: its blocker (cancelled or not), its alternatives'
+    blockers and its mirror events. An event with attendees is cancelled instead, so they get the
+    cancellation; one already cancelled stays as it is."""
     mirrored = _mirrors(session, t, by, gone=True)
-    if _cancel_alternatives(calendar, t):
-        _log(session, t, by, "Alternativdaten im Kalender abgesagt (Termin gelöscht)", t.calendar_uid)
-    if not _cancel(calendar, t, "Termin gelöscht."):
+    if _delete_alternatives(calendar, t):
+        _log(session, t, by, "Alternativdaten aus dem Kalender gelöscht (Termin gelöscht)", t.calendar_uid)
+    if not t.calendar_uid or (current := calendar.get(t.calendar_uid)) is None:
         return mirrored
-    _log(session, t, by, "im Kalender abgesagt (Termin gelöscht)", t.calendar_uid)
-    return " ".join(x for x in ("Kalendereintrag abgesagt.", mirrored) if x)
+    if is_blocker(current[0]):
+        calendar.delete(t.calendar_uid)
+        _log(session, t, by, "aus dem Kalender gelöscht (Termin gelöscht)", t.calendar_uid)
+        note = "Kalendereintrag gelöscht."
+    elif _cancel(calendar, t, "Termin gelöscht."):
+        _log(session, t, by, "im Kalender abgesagt (Termin gelöscht)", t.calendar_uid)
+        note = "Kalendereintrag abgesagt."
+    else:
+        return mirrored
+    return " ".join(x for x in (note, mirrored) if x)
 
 
 def withdraw(

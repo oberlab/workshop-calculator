@@ -371,7 +371,7 @@
       {% if deletion %}{% set d = deletion %}
       <details class="danger delete-termine" id="loeschen"{% if d.open %} open{% endif %}>
         <summary>Termine oder Kurs löschen …</summary>
-        <p class="help">Für doppelt angelegte Kurse und Termine oder Testeinträge; Absagen ist etwas anderes. Gelöschtes bleibt im Verlauf, Kalendereinträge werden abgesagt, nicht gelöscht. Die nächste Seite zeigt, was wegfällt, und fragt nach dem Grund.</p>
+        <p class="help">Für doppelt angelegte Kurse und Termine oder Testeinträge; Absagen ist etwas anderes. Gelöschtes bleibt im Verlauf; Kalendereinträge ohne Einladungen werden gelöscht, solche mit Einladungen abgesagt. Die nächste Seite zeigt, was wegfällt, und fragt nach dem Grund.</p>
         {% if d.refusal and not d.any %}
         <p class="help">{{ d.refusal }}</p>
         {% else %}
@@ -521,7 +521,7 @@
           <form method="post" action="/planung/{{ course.id }}/aktion">{{ form_fields(csrf_token) }}
             <input type="hidden" name="action" value="delete"><input type="hidden" name="termin" value="{{ t.id }}">
             <label class="check"><input type="checkbox" name="really" value="1" required> Ja, diesen geplanten Termin löschen</label>
-            <p class="help">Bleibt im Verlauf; ein Kalendereintrag wird abgesagt, nicht gelöscht.</p>
+            <p class="help">Bleibt im Verlauf; ein „Geplant“-Eintrag im Kalender wird gelöscht, ein Eintrag mit Einladungen abgesagt.</p>
             {{ ui.button("Endgültig löschen", type="submit", kind="danger") }}
           </form>
         </details>

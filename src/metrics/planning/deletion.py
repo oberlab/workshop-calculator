@@ -16,8 +16,9 @@ entries. Absagen is something else: an Abgesagt Termin stays and is listed as ca
   on the Termin itself; open correction proposals are rejected with the reason; the course's contact
   stays a list entry. Afterwards the course is renumbered and the hints of the same-day neighbours
   and of the team's weeks are recomputed.
-- The calendar is written by the web layer before the change: each event is cancelled, never deleted
-  (`caldav.cancel_event`).
+- The calendar is written by the web layer before the change (`caldav.remove_events`, WM-192): an
+  event with attendees is cancelled (they are told); blockers and mirror events invite nobody and
+  are deleted.
 
 Excluded courses (WM-182) are read only and cannot be deleted (the routes answer 404 for them).
 """
@@ -104,7 +105,7 @@ class Overview:
     whole: bool  # all of the course's Termine: the course goes too
     by_stage: list[tuple[str, int]]
     participants: int  # recorded on the Termine (sum of the totals)
-    calendar: int  # Termine with a calendar event (cancelled, not deleted)
+    calendar: int  # Termine with a calendar event (removed, or cancelled if it invites people)
     sessions_lost: int  # Einsätze the figures lose (Abgeschlossen Termine)
     participants_lost: int  # Teilnehmende the figures lose
     closed: int  # Abgeschlossen Termine among them

@@ -440,9 +440,10 @@ def test_the_check_enters_every_bestaetigt_termin_also_the_transferred_ones(worl
     assert (again.entered, again.pushed) == ([], []) and _outbox(fake) == []
 
 
-def test_a_cancelled_or_deleted_termin_cancels_its_blocker_without_mail(world, fake):
+def test_a_cancelled_termin_cancels_its_blocker_and_a_deleted_one_deletes_it(world, fake):
     """Confirmed but cancelled before the check invited anyone: the blocker is cancelled, nobody
-    mailed. A deleted Geplant Termin cancels its blocker too."""
+    mailed. A deleted Geplant Termin deletes its blocker (WM-192): it invites nobody, and a
+    struck-through entry of a Termin that no longer exists only misleads."""
     db = world.db
     calendar = caldav.get_calendar()
     t = workflow.create(db, world.basics(support=[str(world.lea.id)]), "Kim")
@@ -456,9 +457,9 @@ def test_a_cancelled_or_deleted_termin_cancels_its_blocker_without_mail(world, f
     assert event.attendees == [] and "Abgesagt: Schule geschlossen" in event.description
     other = workflow.create(db, world.basics(start_time="13:00", end_time="14:00"), "Kim")
     caldav.push(db, calendar, other, "", "Kim")
-    assert caldav.cancel_event(db, calendar, other, "", "Kim") == "Kalendereintrag abgesagt."
-    assert fake.event(other.calendar_uid).status == "CANCELLED"
-    assert _outbox(fake) == [] and fake.deletes == 0
+    assert caldav.remove_events(db, calendar, other, "", "Kim") == "Kalendereintrag gelöscht."
+    assert fake.event(other.calendar_uid) is None
+    assert _outbox(fake) == [] and fake.deletes == 1
     # No blocker once cancelled, nor for a day in the past.
     assert not caldav.wants_blocker(t) and caldav.wants_blocker(other, NEXT_WEEK)
     assert not caldav.wants_blocker(other, NEXT_WEEK + dt.timedelta(days=1))
@@ -1009,7 +1010,7 @@ def test_an_alternative_with_its_own_times_blocks_those_times(world, fake):
     assert {fake.event(own_uid).status, fake.event(plain_uid).status} == {"CANCELLED"} and fake.deletes == 0
 
 
-def test_deleting_a_geplant_termin_cancels_its_alternative_blockers(world, fake):
+def test_deleting_a_geplant_termin_deletes_its_alternative_blockers(world, fake):
     db = world.db
     calendar = caldav.get_calendar()
     later = NEXT_WEEK + dt.timedelta(days=3)
@@ -1017,9 +1018,9 @@ def test_deleting_a_geplant_termin_cancels_its_alternative_blockers(world, fake)
     caldav.push(db, calendar, t, "", "Kim")
     uid = caldav.alt_uid(t.calendar_uid, t.alternatives[0])
     assert fake.event(uid).status == "TENTATIVE"
-    caldav.cancel_event(db, calendar, t, "", "Kim")
-    assert fake.event(uid).status == "CANCELLED" and fake.event(t.calendar_uid).status == "CANCELLED"
-    assert fake.deletes == 0
+    caldav.remove_events(db, calendar, t, "", "Kim")
+    assert fake.event(uid) is None and fake.event(t.calendar_uid) is None
+    assert fake.deletes == 2 and _outbox(fake) == []
 
 
 def test_a_same_day_alternative_gets_its_own_blocker_and_old_uids_are_cancelled(world, fake):

@@ -912,7 +912,7 @@ def course_action(course_id: int, request: Request, body: FormBody):
                 message = "Abgesagt."
             elif action == "delete":
                 if "really" in form and t.stage == GEPLANT:
-                    message = _cancel_before_delete(request, session, t, by)
+                    message = _calendar_before_delete(request, session, t, by)
                 workflow.delete(session, t, by, "really" in form)
                 session.commit()
                 done = " ".join(
@@ -1001,11 +1001,11 @@ def delete_termine(course_id: int, request: Request, body: FormBody):
             reason = deletion.check(course, termine, workflow.one(form, "reason"), True)
         except FormError as error:
             return _refused(request, session, course_id, termin_id, error)
-        notes = [_cancel_before_delete(request, session, t, by) for t in courses.in_order(termine)]
+        notes = [_calendar_before_delete(request, session, t, by) for t in courses.in_order(termine)]
         n = len(termine)
         deleted_course = deletion.delete(session, course, termine, reason, by, True)
         session.commit()
-        notes = " ".join(x for x in notes if x)
+        notes = " ".join(dict.fromkeys(x for x in notes if x))  # once each, not once per Termin
         if deleted_course:
             done = f"Kurs {course_id} mit {'1 Termin' if n == 1 else f'{n} Terminen'} gelöscht."
             return RedirectResponse(
@@ -1093,15 +1093,16 @@ def _enter_calendar(request: Request, session: Session, t: Appointment, by: str)
         raise FormError(str(error)) from error
 
 
-def _cancel_before_delete(request: Request, session: Session, t: Appointment, by: str) -> str:
-    """A deleted Termin's event is cancelled (the attendees are told), never deleted."""
+def _calendar_before_delete(request: Request, session: Session, t: Appointment, by: str) -> str:
+    """A deleted Termin's events (WM-192): one with attendees is cancelled (they are told), the ones
+    that invite nobody (blocker, mirrors) are deleted (`caldav.remove_events`)."""
     calendar = caldav.get_calendar()
     if calendar is None or not t.calendar_uid:
         return ""
     try:
-        return caldav.cancel_event(session, calendar, t, public_base(request), by) or ""
+        return caldav.remove_events(session, calendar, t, public_base(request), by) or ""
     except caldav.CalendarError as error:
-        return f"Kalendereintrag nicht abgesagt ({error}); er erscheint unter „Prüfen“."
+        return f"Kalendereintrag nicht entfernt ({error}); er erscheint unter „Prüfen“."
 
 
 @router.post("/planung/{course_id:int}/termine", response_class=HTMLResponse)
@@ -1173,7 +1174,7 @@ def bulk_action(course_id: int, request: Request, body: FormBody):
                 if not workflow.one(form, "reason"):
                     raise FormError("Bitte einen Grund für die Absage angeben.")
                 notes = (
-                    [_cancel_before_delete(request, session, a, by) for a in planned]
+                    [_calendar_before_delete(request, session, a, by) for a in planned]
                     if delete_planned
                     else []
                 )
