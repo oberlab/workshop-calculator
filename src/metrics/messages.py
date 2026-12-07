@@ -18,7 +18,7 @@ default) and all of them off while SLACK_BOT_TOKEN is not set:
   Monday's run was missed): to the team channel (`channel`): the held Termine and participants of
   this calendar year, counted exactly like the key figures on the front page (`metrics.metrics.totals`,
   period "this_year"), and the Termine of this week from today to Sunday (Bestätigt, Geplant
-  marked). One message per week (key `weekly_status:{monday}`).
+  marked; the lead, then the support, WM-193). One message per week (key `weekly_status:{monday}`).
 - Before a Geplant Termin (`confirm_reminder`, daily at 09:00, WM-165): a DM to the Kursleitung of a
   Termin that is still Geplant 7 and 2 days before its earliest date (its own or an alternative's,
   `hints.earliest_option`, the same date the hint "geplant-bald" counts down to): confirm or cancel.
@@ -295,6 +295,14 @@ def team_label(t: Appointment) -> str:
     return escape(", ".join(names)) if names else "noch niemand"
 
 
+def weekly_team(t: Appointment) -> str:
+    """The team in the weekly status (WM-193): the lead first, then the support, by short name
+    (display name, else first name) and without roles."""
+    names = [t.lead.short_name] if t.lead else ["ohne Leitung"]
+    names += [p.short_name for p in t.support if p is not t.lead]
+    return escape(", ".join(names))
+
+
 def _base() -> str:
     return get_settings().public_url or ""
 
@@ -384,7 +392,7 @@ def weekly_text(monday: dt.date, figures: WeeklyFigures) -> str:
                 when,
                 f"*{title(t)}*",
                 place_label(t),
-                escape(t.lead.short_name) if t.lead else "ohne Leitung",
+                weekly_team(t),
             ]
             stage = " _(geplant)_" if t.stage == GEPLANT else ""
             lines.append("• " + " · ".join(parts) + stage)
