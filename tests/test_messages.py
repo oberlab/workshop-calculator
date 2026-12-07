@@ -125,7 +125,7 @@ def test_a_termin_gets_each_message_once_and_none_twice_after_a_restart(team, sl
     [weekly] = slack.to(CHANNEL)
     assert weekly.startswith(f"*Wochenstatus für {MONDAY:%d.%m.}–")
     assert f"*{MONDAY.year} bisher:* " in weekly and " Einsätze, " in weekly
-    assert f"Do {THURSDAY:%d.%m.} 09:00 · *Löten* · Grundschule Musterstadt · Kim\n" in weekly + "\n"
+    assert f"Do {THURSDAY:%d.%m.} 09:00 · *Löten* · Grundschule Musterstadt · Kim, Lea\n" in weekly + "\n"
     assert f"Do {THURSDAY:%d.%m.} 14:00 · *Löten* · Grundschule Musterstadt · Sam _(geplant)_" in weekly
     assert "Termine diese Woche (2)" in weekly  # not the cancelled one, not next week's
     assert "Hinweise" not in weekly and "Vorschläge" not in weekly
