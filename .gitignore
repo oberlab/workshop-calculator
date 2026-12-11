@@ -19,7 +19,7 @@ old_data/
 # Local secrets and Slack probe output
 .env
 .probe/
-# Slack List archives written by `metrics transfer-slack --archive` (real data)
+# Slack List archives of the former one-time transfer (real data, WM-120)
 slack_archive/
 __pycache__/
 

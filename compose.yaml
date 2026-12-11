@@ -38,8 +38,6 @@ services:
       DATABASE_URL: postgresql+psycopg://metrics:${POSTGRES_PASSWORD}@db:5432/metrics
       INSTANCE_DIR: /instance
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN:-}
-      SLACK_LIST_ID: ${SLACK_LIST_ID:-}
-      SLACK_PROJECT_LIST_ID: ${SLACK_PROJECT_LIST_ID:-}
       AUTH_MODE: ${AUTH_MODE:-password}
       TEAM_PASSWORD_HASH: ${TEAM_PASSWORD_HASH:-}
       ALLOW_PASSWORD_LOGIN: ${ALLOW_PASSWORD_LOGIN:-false}
@@ -67,7 +65,7 @@ services:
     volumes:
       # Private, organisation-specific config and theme (see instance.example/).
       - ${INSTANCE_DIR:-./instance.example}:/instance:ro
-      # Legacy CSV files, only needed for `metrics load-legacy`.
+      # The baseline CSV, only needed for `metrics load-baseline`.
       - ${LEGACY_DATA_DIR:-./tests/fixtures}:/legacy:ro
     ports:
       # Bound to localhost by default; set APP_BIND to expose it on another interface.

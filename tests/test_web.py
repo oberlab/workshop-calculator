@@ -131,7 +131,6 @@ def _settings(**overrides):
         "database_url": "postgresql+psycopg://unused",
         "instance_dir": Path("instance.example"),
         "slack_bot_token": None,
-        "slack_list_id": None,
         "team_password_hash": auth.hash_password("richtiges-passwort"),
         "auth_mode": "password",
         "allow_password_login": True,

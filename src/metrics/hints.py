@@ -38,6 +38,7 @@ recomputes everything nightly, since some rules depend on the date ("Geplant, Da
 """
 
 import datetime as dt
+import difflib
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -69,7 +70,6 @@ from metrics.db import (
 )
 from metrics.ingest.records import ADULT_MIN_AGE, TEACHERS, parse_class_age
 from metrics.instance import clean_name
-from metrics.names_check import suggestion
 
 LOCAL = ZoneInfo("Europe/Berlin")
 
@@ -637,6 +637,14 @@ def place_details(t: Appointment, facts: Facts):
     return []
 
 
+def similar_name(value: str, known: set[str]) -> str | None:
+    """The most similar known name (or the same name written in other case), None if none is close."""
+    close = difflib.get_close_matches(value, sorted(known), n=1, cutoff=0.75)
+    if close:
+        return close[0]
+    return {k.casefold(): k for k in known}.get(value.casefold())
+
+
 @rule("eintrag-wartet", INFO, "Listeneintrag nicht bestätigt", stages=ACTIVE)
 def entries_waiting(t: Appointment, facts: Facts):
     found = []
@@ -645,7 +653,7 @@ def entries_waiting(t: Appointment, facts: Facts):
         if pending.entry.status == PROPOSED:
             # Names only: a format's category in its label would make every name look alike.
             name, known = pending.entry.name, facts.confirmed_names.get(pending.kind.slug, set())
-            similar = suggestion(name, known, {}) if name and known else None
+            similar = similar_name(name, known) if name and known else None
             if similar and similar != name:
                 text += f", ähnlich: „{similar}“"
         found.append(text)

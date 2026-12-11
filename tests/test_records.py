@@ -48,7 +48,4 @@ def test_target_group_rules():
 def test_number_parsing():
     assert r.to_int("NA") is None
     assert r.to_int("3,0") == 3
-    assert str(r.to_decimal("1,5")) == "1.5"
     assert r.to_text("  Repair  Café ") == "Repair Café"
-    with pytest.raises(ValueError):
-        r.to_decimal("abc")
