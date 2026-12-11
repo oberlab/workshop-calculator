@@ -4,15 +4,14 @@ The instance directory is private (never in the public repository). Everything i
 it is optional: without it the app runs with the neutral defaults in this package.
 
     instance/
-    ├── config.toml          calendar, target groups, Slack column mapping, workload estimate, Slack messages,
+    ├── config.toml          calendar, target groups, projects, map, workload estimate, Slack messages,
     │                        privacy notice and imprint
     ├── theme/tokens.toml    colours and inks, fonts, category colours, chart palette, map gradient
     ├── theme/fonts/         font files referenced by tokens.toml
     ├── seeds/locations.csv  lookup per location: school?, school type, address, coordinates, municipality
     ├── seeds/school_types.csv  school type codes and labels, in chart order
     ├── geo/                 municipality boundaries for the map (GeoJSON, see [map])
-    ├── seeds/instructors.csv  legacy first names -> Slack user IDs (same person)
-    └── mappings/            name aliases, suggestions only (kontext, kontext_inferred, kursname, ort)
+    └── seeds/instructors.csv  first names in the baseline -> Slack user IDs (same person)
 """
 
 import csv
@@ -28,26 +27,6 @@ from metrics.config import get_settings
 from metrics.geo import Municipality, load_municipalities
 
 DEFAULT_THEME = Path(__file__).parent / "theme_default" / "tokens.toml"
-
-DEFAULT_SLACK_COLUMNS = {
-    "date": "Datum",
-    "course_name": "Kursname",
-    "duration_hours": "Dauer (h)",
-    "location": "Ort",
-    "class_age": "Klassenstufe/\nDurchschnittsalter",
-    "participants_female": "TN :female_sign:",
-    "participants_male": "TN :male_sign:",
-    "category": "Kurskategorie",
-    "context": "Kontext",
-    "session_number": "Terminnummer",
-    "status": "Status",
-    "instructor": "Kursleiter",
-}
-
-
-# Fields a List column can be mapped to besides those above: further team members (user column)
-# and billed (checkbox; every column with that name counts, so duplicate columns are fused).
-OPTIONAL_SLACK_FIELDS = ("support", "billed")
 
 
 def clean_name(value: str | None) -> str:
@@ -109,29 +88,6 @@ class Theme:
             c: lowered.index(color.lower())
             for c, color in zip(categories, self.colors_for(categories), strict=True)
         }
-
-
-@dataclass(frozen=True)
-class NameMappings:
-    context_aliases: dict[str, str] = field(default_factory=dict)
-    context_from_course: dict[str, str] = field(default_factory=dict)
-    course_aliases: dict[str, str] = field(default_factory=dict)
-    location_aliases: dict[str, str] = field(default_factory=dict)
-
-    def location(self, name: str | None) -> str | None:
-        cleaned = clean_name(name)
-        return self.location_aliases.get(cleaned, cleaned) or None
-
-    def course(self, name: str | None) -> str | None:
-        cleaned = clean_name(name)
-        return self.course_aliases.get(cleaned, cleaned) or None
-
-    def context(self, name: str | None, course: str | None) -> str | None:
-        cleaned = clean_name(name)
-        cleaned = self.context_aliases.get(cleaned, cleaned)
-        if not cleaned and course:
-            cleaned = self.context_from_course.get(course, "")
-        return cleaned or None
 
 
 @dataclass(frozen=True)
@@ -330,53 +286,6 @@ def load_imprint(config: dict) -> Imprint:
 
 
 @dataclass(frozen=True)
-class ProjectList:
-    """A project's own Slack List (e.g. JugendLab), transferred once with `metrics transfer-slack`.
-
-    One item per session. `columns` maps fields (as in `[slack.columns]`) to the List's column
-    names; `defaults` gives the value of a field the List has no column for (the same for every
-    item, e.g. the context); `origins` maps a municipality to the column(s) holding its number of
-    participants (Herkunft).
-    """
-
-    label: str
-    columns: dict[str, str]
-    defaults: dict[str, str] = field(default_factory=dict)
-    origins: dict[str, tuple[str, ...]] = field(default_factory=dict)
-    ignored_columns: frozenset[str] = frozenset()
-
-
-def load_project_list(slack: dict) -> ProjectList | None:
-    entry = slack.get("project_list")
-    if not entry:
-        return None
-    fields = set(DEFAULT_SLACK_COLUMNS) | set(OPTIONAL_SLACK_FIELDS)
-    columns = {str(k): str(v) for k, v in (entry.get("columns") or {}).items()}
-    defaults = {str(k): str(v) for k, v in (entry.get("defaults") or {}).items()}
-    unknown = sorted((set(columns) | set(defaults)) - fields)
-    if unknown:
-        raise ValueError(f"[slack.project_list]: unknown field(s) {', '.join(unknown)}")
-    if "date" not in columns:
-        raise ValueError("[slack.project_list.columns]: the List needs a date column")
-    if "context" not in columns and "context" not in defaults:
-        raise ValueError("[slack.project_list]: set a context column or a default context")
-    both = sorted(set(columns) & set(defaults))
-    if both:
-        raise ValueError(f"[slack.project_list]: {', '.join(both)} has a column and a default")
-    origins = {
-        clean_name(municipality): tuple([names] if isinstance(names, str) else names)
-        for municipality, names in (entry.get("origins") or {}).items()
-    }
-    return ProjectList(
-        label=str(entry.get("label") or "Projekt-Liste"),
-        columns=columns,
-        defaults=defaults,
-        origins=origins,
-        ignored_columns=frozenset(entry.get("ignored_columns", [])),
-    )
-
-
-@dataclass(frozen=True)
 class WorkloadRule:
     """How the Team page estimates the working hours of a Termin (`PROPOSAL.md` 4.3, WM-131).
 
@@ -431,10 +340,7 @@ class Instance:
     path: Path
     school_year_start_month: int
     teacher_contexts: frozenset[str]
-    slack_columns: dict[str, str]
-    slack_ignored_columns: frozenset[str]
     locations: dict[str, bool]
-    names: NameMappings
     theme: Theme
     instructor_aliases: dict[str, str] = field(default_factory=dict)
     instructor_ranking: bool = False
@@ -447,9 +353,6 @@ class Instance:
     school_types: dict[str, str] = field(default_factory=lambda: dict(DEFAULT_SCHOOL_TYPES))
     map: MapConfig | None = None
     projects: list[Project] = field(default_factory=list)
-    # Transfer from Slack: a project's own List, and List status -> stage beyond the defaults.
-    slack_project_list: ProjectList | None = None
-    slack_stages: dict[str, str] = field(default_factory=dict)
     workload: WorkloadRule = field(default_factory=WorkloadRule)
     messages: Messages = field(default_factory=Messages)
     privacy: Privacy = field(default_factory=Privacy)
@@ -528,7 +431,6 @@ def load_map(instance_dir: Path, config: dict) -> MapConfig | None:
 
 def load_instance(instance_dir: Path) -> Instance:
     config = _read_toml(instance_dir / "config.toml")
-    slack = config.get("slack", {})
     location_rows = _read_csv(instance_dir / "seeds" / "locations.csv")
     locations = {
         clean_name(row["name"]): row["school"].strip().lower() in ("ja", "yes", "true", "1")
@@ -557,23 +459,11 @@ def load_instance(instance_dir: Path) -> Instance:
         if school_type_rows
         else dict(DEFAULT_SCHOOL_TYPES)
     )
-    mappings = instance_dir / "mappings"
-    names = NameMappings(
-        context_aliases={clean_name(r["alias"]): r["canonical"] for r in _read_csv(mappings / "kontext.csv")},
-        context_from_course={
-            clean_name(r["kursname"]): r["canonical"] for r in _read_csv(mappings / "kontext_inferred.csv")
-        },
-        course_aliases={clean_name(r["alias"]): r["canonical"] for r in _read_csv(mappings / "kursname.csv")},
-        location_aliases={clean_name(r["alias"]): r["canonical"] for r in _read_csv(mappings / "ort.csv")},
-    )
     return Instance(
         path=instance_dir,
         school_year_start_month=int(config.get("calendar", {}).get("school_year_start_month", 8)),
         teacher_contexts=frozenset(config.get("target_groups", {}).get("teacher_contexts", [])),
-        slack_columns={**DEFAULT_SLACK_COLUMNS, **slack.get("columns", {})},
-        slack_ignored_columns=frozenset(slack.get("ignored_columns", [])),
         locations=locations,
-        names=names,
         theme=load_theme(instance_dir),
         instructor_aliases={
             clean_name(r["alias"]): r["slack_id"].strip()
@@ -589,8 +479,6 @@ def load_instance(instance_dir: Path) -> Instance:
         school_types=school_type_labels,
         map=load_map(instance_dir, config),
         projects=load_projects(config),
-        slack_project_list=load_project_list(slack),
-        slack_stages={str(k): str(v) for k, v in (slack.get("stages") or {}).items()},
         workload=load_workload(config),
         messages=load_messages(config),
         privacy=load_privacy(config),

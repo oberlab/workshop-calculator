@@ -1,4 +1,4 @@
-"""Writing reference data and imported records into the tables.
+"""Writing reference data and the baseline records into the tables.
 
 Every record becomes a course with one Termin. Names become confirmed list entries exactly as
 recorded (nothing is renamed or merged); a legacy first name that the instance maps to a Slack
@@ -8,7 +8,7 @@ user (`seeds/instructors.csv`, a recorded decision) is that user.
 from collections import Counter
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from metrics.db import (
@@ -27,7 +27,6 @@ from metrics.db import (
 )
 from metrics.ingest.baseline import SOURCE_BASELINE
 from metrics.ingest.instructors import SLACK_USER_ID
-from metrics.ingest.legacy import LEGACY_SOURCES
 from metrics.ingest.records import SessionRecord
 from metrics.instance import Instance
 
@@ -198,47 +197,12 @@ def baseline_end(session: Session):
     ).scalar()
 
 
-def _delete_legacy(session: Session) -> None:
-    """Remove the Termine of earlier legacy loads (and their courses) before loading the files again."""
-    course_ids = list(
-        session.scalars(select(Appointment.course_id).where(Appointment.source.in_(LEGACY_SOURCES)))
-    )
-    session.execute(delete(Appointment).where(Appointment.source.in_(LEGACY_SOURCES)))
-    if course_ids:
-        session.execute(delete(Course).where(Course.id.in_(course_ids), ~Course.appointments.any()))
-
-
-def replace_legacy(session: Session, records: list[SessionRecord], instance: Instance) -> None:
-    """Replace all legacy rows (not the baseline).
-
-    Once a baseline is loaded, only entries dated after its last date may be loaded this way
-    (quarterly hand-overs); anything older belongs to the frozen baseline and is refused.
-    """
-    end = baseline_end(session)
-    if end is not None:
-        older = sorted({r.date for r in records if r.date is None or r.date <= end}, key=str)
-        if older:
-            raise BaselineFrozen(
-                f"The baseline is frozen up to {end}; {len(older)} date(s) in these files are not after it "
-                f"(first: {older[0]}). Load only newer exports."
-            )
-    _delete_legacy(session)
-    seed_reference(session, instance)
-    write_records(session, records, instance)
-    _log(session, "legacy-load", len(records), f"{len(records)} legacy rows loaded")
-
-
 def load_baseline(
     session: Session, records: list[SessionRecord], instance: Instance, version: str, sha256: str
 ) -> None:
-    """Load the baseline once; it replaces the legacy rows it was made from and is never replaced.
-
-    The legacy rows hold the same entries (the baseline was exported from them), so nothing is
-    lost; a second baseline load is refused.
-    """
+    """Load the baseline once; it is never replaced, so a second baseline load is refused."""
     if baseline_end(session) is not None:
         raise BaselineFrozen("A baseline is already loaded and frozen; it cannot be loaded again.")
-    _delete_legacy(session)
     seed_reference(session, instance)
     write_records(session, records, instance)
     _log(

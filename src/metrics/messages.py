@@ -39,8 +39,8 @@ messages ahead of their own run. The same-day after-course job (every 15 minutes
 sends only for Termine of the current day and only before SEND_UNTIL; a failed DM is tried again by
 its next run.
 
-This module is the messaging part of the Slack integration and stays after WM-161; the one-time
-transfer (`ingest/slack.py`, `ingest/transfer.py`) is separate. Logs name counts only, never people,
+This module and the people sync (`ingest/instructors.py`) are what remains of the Slack integration;
+the one-time transfer from the Slack Lists was removed with WM-161. Logs name counts only, never people,
 Slack IDs or message texts.
 """
 

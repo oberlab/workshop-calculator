@@ -43,7 +43,6 @@ from metrics.db import (
     Person,
 )
 from metrics.ingest.baseline import SOURCE_BASELINE
-from metrics.ingest.legacy import SOURCE_HARMONISED, SOURCE_SLACK_EXPORT
 from metrics.instance import clean_name
 from metrics.planning import workflow
 from metrics.planning.workflow import EQUIPMENT, TEAM, TIMES, Form, FormError
@@ -346,9 +345,10 @@ def split(session: Session, t: Appointment, by: str, created_by: Person | None =
 
 # --- Mit anderen Kursen zusammenführen (WM-177) ----------------------------------------------------
 
-# Termine of the historical baseline and the legacy import: their courses are never merged (their
-# numbers are recorded and counting is per Termin, so a split series there needs nothing).
-LEGACY_SOURCES = (SOURCE_BASELINE, SOURCE_HARMONISED, SOURCE_SLACK_EXPORT)
+# Termine of the historical baseline and the former legacy import (its sources may still be in a
+# database): their courses are never merged (their numbers are recorded and counting is per Termin,
+# so a split series there needs nothing).
+LEGACY_SOURCES = (SOURCE_BASELINE, "legacy-harmonised", "legacy-slack-export")
 MERGE_WEEKS = 8  # candidates have a Termin at most this many weeks before or after one of the course's
 MERGE_REASON = "zusammengeführt"
 MERGED_FIELD = "merged_into"  # the Verlauf field of a merged (deleted) course: the target's ID

@@ -1,20 +1,21 @@
-"""The legacy baseline: all reviewed data up to a cut-off date in one CSV file.
+"""The baseline: all reviewed historical data up to a cut-off date in one CSV file.
 
-`metrics export-baseline` writes it from the reviewed legacy files; `metrics load-baseline`
-loads it once. After that the baseline is frozen: it is never replaced, and later legacy loads
-(quarterly hand-overs) may only add entries dated after it.
+`metrics load-baseline` loads it once into an empty database (a fresh instance, the tests, the demo
+and the ZAP scan); after that the baseline is frozen and never replaced. The tools that wrote the
+file from the old Slack List and spreadsheets were removed once the team worked in the platform
+(WM-161); `tests/fixtures/baseline.csv` shows the format.
 
 The file holds the recorded values (UTF-8, comma-separated, dates ISO, decimals with a point).
 Derived values (class level and age from the text, target group) are computed again on load,
-exactly as for the original files, so the instance lookup tables still apply.
+so the instance lookup tables still apply.
 """
 
 import csv
 import hashlib
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
-from metrics.ingest.legacy import _date
 from metrics.ingest.records import ClassAge, SessionRecord, build_record, parse_class_age, to_int, to_text
 from metrics.instance import Instance
 
@@ -41,38 +42,9 @@ COLUMNS = [
 ]
 
 
-def _text(value) -> str:
-    return "" if value is None else str(value)
-
-
-def write_baseline(records: list[SessionRecord], path: Path) -> str:
-    """Write the records in a fixed order; returns the SHA-256 of the file."""
-    with path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=COLUMNS, lineterminator="\n")
-        writer.writeheader()
-        for record in sorted(records, key=lambda r: (r.date.isoformat() if r.date else "", r.source_key)):
-            writer.writerow(
-                {
-                    "source_key": record.source_key,
-                    "date": record.date.isoformat() if record.date else "",
-                    "course_name": _text(record.course_name),
-                    "duration_hours": _text(record.duration_hours),
-                    "location": _text(record.location),
-                    "school_type": _text(record.school_type),
-                    "class_age_text": _text(record.class_age_text),
-                    "class_level": _text(record.class_level),
-                    "age": _text(record.age),
-                    "participants_female": _text(record.participants_female),
-                    "participants_male": _text(record.participants_male),
-                    "participants_total": _text(record.participants_total),
-                    "category": _text(record.category),
-                    "context": _text(record.context),
-                    "session_number": _text(record.session_number),
-                    "status": _text(record.status),
-                    "instructor": _text(record.instructor),
-                }
-            )
-    return checksum(path)
+def _date(value: str | None) -> date | None:
+    value = (value or "").strip()
+    return date.fromisoformat(value) if value and value != "NA" else None
 
 
 def checksum(path: Path) -> str:

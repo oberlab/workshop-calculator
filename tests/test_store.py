@@ -7,10 +7,9 @@ import sqlalchemy as sa
 from sqlalchemy.orm import Session
 
 from metrics import analytics, metrics
-from metrics.db import ABGESCHLOSSEN, Appointment, Context, Course, Person, Place, SchoolType
+from metrics.db import ABGESCHLOSSEN, Appointment, Context, Person, Place, SchoolType
 from metrics.ingest import store
-from metrics.ingest.legacy import read_harmonised
-from tests.conftest import EXAMPLE_INSTANCE, FIXTURES, alembic_downgrade, alembic_upgrade
+from tests.conftest import EXAMPLE_INSTANCE, alembic_downgrade, alembic_upgrade
 
 
 def dump(session: Session) -> dict:
@@ -103,21 +102,6 @@ def test_reference_data_from_the_instance(db, instance):
     assert contexts["Lehrkräftefortbildung"].teacher_training
     assert [p.slack_id for p in db.scalars(sa.select(Person))] == ["U0000000001"]
     assert db.scalar(sa.select(sa.func.count()).select_from(SchoolType)) == 4
-
-
-def test_legacy_load_after_the_baseline_only_takes_newer_entries(db, instance, baseline):
-    store.load_baseline(db, baseline, instance, "demo", "0" * 64)
-    older = read_harmonised(FIXTURES / "harmonised.csv", instance)
-    with pytest.raises(store.BaselineFrozen):
-        store.replace_legacy(db, older, instance)
-    newer = [r for r in read_harmonised(FIXTURES / "harmonised.csv", instance)[:1]]
-    newer[0].date = date(2026, 1, 1)
-    store.replace_legacy(db, newer, instance)
-    store.replace_legacy(db, newer, instance)  # replaces, does not add
-    db.flush()
-    legacy = db.scalars(sa.select(Appointment).where(Appointment.source == "legacy-harmonised")).all()
-    assert len(legacy) == 1
-    assert db.scalar(sa.select(sa.func.count()).select_from(Course)) == 10
 
 
 def test_migration_moves_an_existing_database_like_load_baseline(pg_server, db, instance, baseline):

@@ -1,0 +1,10 @@
+source_key,date,course_name,duration_hours,location,school_type,class_age_text,class_level,age,participants_female,participants_male,participants_total,category,context,session_number,status,instructor
+legacy-harmonised:harmonised.csv:1,2020-01-07,,2,Grundschule Musterstadt,GS,,3,8,,,18,Science,Projekt A,1,Durchgeführt,Alex
+legacy-harmonised:harmonised.csv:2,2020-01-14,,1.5,Grundschule Musterstadt,GS,,3,8,,,18,Science,Projekt A,2,Durchgeführt,Alex
+legacy-harmonised:harmonised.csv:3,2021-08-02,,3,Makerspace,,,,6,,,9,Code,Ferien,1,Durchgeführt,Kim
+legacy-harmonised:harmonised.csv:4,2024-09-10,Löten,3.5,Makerspace,,,,45,2,3,5,Engineering,Kurse,1,Durchgeführt,Kim
+legacy-harmonised:harmonised.csv:5,2024-10-01,Fortbildung KI,2,Mittelschule Musterstadt,MS,,9,14,4,6,10,Code,Lehrkräftefortbildung,1,Durchgeführt,Kim
+legacy-slack-export:slack_export.csv:1,2025-03-04,Loeten,3.0,Makerspace,,Kl. 3 / 8 Jahre,3,8,2,4,6,Engineering,Kurse,1,Durchgeführt,U001
+legacy-slack-export:slack_export.csv:2,2025-03-05,Repair Café,20.0,Makerspace,,über 65 Jahre,,,5,1,6,Engineering,LKF,1,Durchgeführt,U002
+legacy-slack-export:slack_export.csv:3,2025-03-06,Robotik,1.5,Grundschule Musterstadt,,Kl. 4 / 9 Jahre,4,9,10,12,22,Code,,2,Durchgeführt,U001
+legacy-slack-export:slack_export.csv:5,2025-04-01,Unbekannt,2.0,Neue Schule,,Kl. 5 / 10 Jahre,5,10,3,3,6,Science,Kurse,1,Durchgeführt,

@@ -1,9 +1,9 @@
-"""The common session record and the rules shared by all sources."""
+"""The session record of the baseline and the record rules the app shares (target groups, class/age)."""
 
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from metrics.instance import Instance, clean_name
 
@@ -95,15 +95,6 @@ def to_int(value: str | int | float | None) -> int | None:
     if value is None or value == "" or value == "NA":
         return None
     return int(float(str(value).replace(",", ".")))
-
-
-def to_decimal(value: str | int | float | None) -> Decimal | None:
-    if value is None or value == "" or value == "NA":
-        return None
-    try:
-        return Decimal(str(value).replace(",", "."))
-    except InvalidOperation as error:
-        raise ValueError(f"Not a number: {value!r}") from error
 
 
 def to_text(value: str | None) -> str | None:
