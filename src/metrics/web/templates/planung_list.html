@@ -15,7 +15,8 @@
 {%- endmacro %}
 
 {# One line per alternative under the Termin's date and time (WM-139): "oder Mi 13.01." and its
-   times (its own, or else the Termin's). #}
+   times (its own, or else the Termin's). On narrower screens the Zeit column folds into Datum:
+   the .time-stacked copies show the times under each date instead (WM-194). #}
 {% macro alt_times(a, t) -%}
 {% set start, end = a.times(t) %}{% if start %}{{ start.strftime("%H:%M") }}–{{ end.strftime("%H:%M") if end else "?" }}{% else %}ohne Uhrzeit{% endif %}
 {%- endmacro %}
@@ -82,7 +83,7 @@
       <tr class="group-row"><th colspan="7" scope="colgroup">{{ label }} <span class="muted small">{{ rows|length }} Termin{{ "e" if rows|length != 1 }}</span></th></tr>
       {% for row in rows %}{% set t = row.t %}
       <tr>
-        <td class="nowrap mono">{{ t.date|day }}{% for a in t.alternatives %}<div class="alt-line muted small">oder {{ a.date|short_day }}</div>{% endfor %}</td>
+        <td class="nowrap mono">{{ t.date|day }}<div class="time-stacked">{{ when(t) }}</div>{% for a in t.alternatives %}<div class="alt-line muted small">oder {{ a.date|short_day }}<span class="time-stacked">{{ alt_times(a, t) }}</span></div>{% endfor %}</td>
         <td class="nowrap mono">{{ when(t) }}{% for a in t.alternatives %}<div class="alt-line muted small">{{ alt_times(a, t) }}</div>{% endfor %}</td>
         <td><a href="/planung/{{ t.course_id }}?termin={{ t.id }}">{{ titles[t.id] }}</a>{% if t.context %}<div class="muted small">{{ t.context.name }}{% if t.class_age_text %} · {{ t.class_age_text }}{% endif %}</div>{% endif %}</td>
         <td>{{ t.place.name if t.place else "–" }}</td>
