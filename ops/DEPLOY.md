@@ -168,7 +168,7 @@ Settings in the server's `instance/config.toml` that the PC copy may not have ye
 
 - `[messages]`: switch on `after_course`, `reminder` and `weekly_status` one by one, and set `channel` to the team channel's ID; invite the bot into that channel.
 - `[workload]`: the factors and overhead hours of the workload estimate (Team page, Mein Bereich); the defaults are in `instance.example/config.toml`.
-- `[slack.project_list]`: only for the one-time transfer of a project's own Slack List, together with `SLACK_PROJECT_LIST_ID`.
+- `[slack]` and its subsections: no longer read (the one-time transfer from the Slack Lists was removed with WM-161) and can be deleted.
 
 ### 4. `.env` on the server
 
@@ -182,10 +182,8 @@ POSTGRES_PASSWORD=<new: openssl rand -hex 32>
 SESSION_SECRET=<new: openssl rand -hex 32>
 
 # The server's own Slack app: chat:write for the messages ([messages] in the instance config),
-# users:read for sync-instructors, lists:read only until the one-time transfer is done.
+# users:read for sync-instructors.
 SLACK_BOT_TOKEN=<token of the server's Slack app>
-SLACK_LIST_ID=<same as on the PC>
-SLACK_PROJECT_LIST_ID=<same as on the PC>
 
 # Course calendar: the Nextcloud calendar of the app's own account and an app password.
 CALDAV_URL=https://<nextcloud>/remote.php/dav/calendars/<user>/<calendar>/
@@ -262,7 +260,7 @@ Check the numbers against the PC: the overview's key figures for "Gesamter Zeitr
 
 Then an admin enters the team on the Personen page: per person the e-mail address of their login (links the login to the person at the first login, and is the address for calendar invitations), the Slack ID (for the Slack messages) and optionally the weekly hours.
 
-An existing database (revision 0002, baseline in `sessions`) is moved into the new tables by the migration that runs at start-up (`alembic upgrade head`, revision 0003). It reads the reference data from the instance directory, so `INSTANCE_DIR` must point to the real instance. It checks that held sessions, participants and places match before it drops `sessions` and `instructors`; synced Slack rows are not migrated (the transfer from Slack, WM-120, brings them in). Take a dump first (`ops/update.sh` does).
+An existing database (revision 0002, baseline in `sessions`) is moved into the new tables by the migration that runs at start-up (`alembic upgrade head`, revision 0003). It reads the reference data from the instance directory, so `INSTANCE_DIR` must point to the real instance. It checks that held sessions, participants and places match before it drops `sessions` and `instructors`; synced Slack rows are not migrated (the one-time transfer from Slack, WM-120, brought them in; that tool was removed with WM-161). Take a dump first (`ops/update.sh` does).
 
 ### 7. Reverse proxy (Caddy, optional)
 

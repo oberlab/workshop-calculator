@@ -80,9 +80,7 @@ done
 curl -sf "http://127.0.0.1:$PORT/healthz" >/dev/null || { docker logs "$APP" | tail -20; die "app did not start"; }
 
 echo "== Loading the demo baseline"
-docker exec "$APP" metrics export-baseline --harmonised /legacy/harmonised.csv \
-  --slack-export /legacy/slack_export.csv --out /tmp/demo-baseline.csv >/dev/null
-docker exec "$APP" metrics load-baseline /tmp/demo-baseline.csv --version demo >/dev/null
+docker exec "$APP" metrics load-baseline /legacy/baseline.csv --version demo >/dev/null
 
 echo "== Logging in"
 JAR="$(mktemp)"

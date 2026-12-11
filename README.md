@@ -99,25 +99,23 @@ A login is linked to its person in the team at the first login, through the e-ma
 | `FRONT_URL` | Optional: the public front page on an address of its own. Only the front page, its data, the privacy notice and the imprint answer there (everything else is 404); the front address has no sidebar and links the team login in its footer. On `PUBLIC_URL` the team part starts with the login; logged in, "Übersicht" (under Auswertung) shows the same figures there. Needs `PUBLIC_URL` with a different host name. Without it everything runs on one address. |
 | `CALDAV_URL`, `CALDAV_USERNAME`, `CALDAV_PASSWORD`, `CALDAV_ORGANIZER`, `CALDAV_PUBLIC_URL`, `CALDAV_INTERNAL_URL` | The course calendar, the public one and the internal Oberlab calendar (all optional), see below. |
 | `SLACK_BOT_TOKEN` | Slack messages (scope `chat:write`) and the profile pictures of the instructor ranking (`users:read`). Without it nothing is sent. |
-| `SLACK_LIST_ID`, `SLACK_PROJECT_LIST_ID` | Only for the one-time transfer from the Slack Lists (`lists:read`). |
-| `INSTANCE_DIR`, `LEGACY_DATA_DIR`, `BACKUP_DIR` | Instance directory, legacy CSV directory (mounted at `/legacy`), nightly dumps (default `./backups/nightly`). |
+| `INSTANCE_DIR`, `LEGACY_DATA_DIR`, `BACKUP_DIR` | Instance directory, the directory with the baseline CSV (mounted at `/legacy`, only read by `metrics load-baseline`), nightly dumps (default `./backups/nightly`). |
 | `APP_BIND`, `APP_PORT`, `FORWARDED_ALLOW_IPS` | Where the app listens and which reverse proxy is trusted. |
 
 ### Instance directory
 
-Everything organisation-specific lives in an instance directory that is never committed: `config.toml`, theme and fonts, map boundaries, place lookup table, name mappings, Slack column mapping. See [`instance.example/README.md`](instance.example/README.md) and the commented [`instance.example/config.toml`](instance.example/config.toml). Point `INSTANCE_DIR` in `.env` to your own copy; after a change, restart the app and the scheduler (`docker compose restart app scheduler`).
+Everything organisation-specific lives in an instance directory that is never committed: `config.toml`, theme and fonts, map boundaries, place lookup table. See [`instance.example/README.md`](instance.example/README.md) and the commented [`instance.example/config.toml`](instance.example/config.toml). Point `INSTANCE_DIR` in `.env` to your own copy; after a change, restart the app and the scheduler (`docker compose restart app scheduler`).
 
 Sections of `config.toml`:
 
 | Section | What |
 | --- | --- |
 | `[calendar]` | First month of the school year. |
-| `[target_groups]`, `[[projects]]` | Teacher-training contexts and project pages. Both are added to the Kontexte list when the baseline or legacy data is loaded; after that they are maintained on the Stammdaten page "Kontexte" ("Adresse der Projektseite", "Fragt nach den Heimatgemeinden", "Fortbildung: zählt als Lehrkräfte"). |
+| `[target_groups]`, `[[projects]]` | Teacher-training contexts and project pages. Both are added to the Kontexte list when the baseline is loaded; after that they are maintained on the Stammdaten page "Kontexte" ("Adresse der Projektseite", "Fragt nach den Heimatgemeinden", "Fortbildung: zählt als Lehrkräfte"). |
 | `[workload]` | The estimate of working hours on the Team page and in Mein Bereich: lead = course hours × `lead_factor` + `preparation_factor` × course hours + `lead_overhead_hours` + travel; support = course hours × `support_factor` + `support_overhead_hours` + travel. A Format's own fixed hours replace the lead overhead, a place's "Fahrtzeit" is the travel, and each course can override every value. |
 | `[messages]` | The Slack messages `after_course`, `reminder`, `weekly_status` and `confirm_reminder` (each off by default) and the team `channel` for the weekly status. |
-| `[features]` | `instructor_ranking`: sessions per instructor with Slack profile pictures on the analysis page (`metrics sync-instructors`, needs `users:read`; legacy first names are matched to Slack users in `seeds/instructors.csv`). Off by default. |
+| `[features]` | `instructor_ranking`: sessions per instructor with Slack profile pictures on the analysis page (`metrics sync-instructors`, needs `users:read`; first names in the baseline are matched to Slack users in `seeds/instructors.csv`). Off by default. |
 | `[map]`, `[map.labels]` | Municipality map: GeoJSON file, title, label for sessions outside the map, shorter labels. |
-| `[slack]`, `[slack.columns]`, `[slack.stages]`, `[slack.project_list]` | Only for importing from the Slack Lists. |
 
 ### Course calendar
 
@@ -162,42 +160,21 @@ curl -X POST 'http://127.0.0.1:8765/_wochenstunden?email=kim.beispiel@example.or
 | `fake-kimai [--host H] [--port P]` | A fake Kimai Cloud API for local tries (invented users matching `demo-data`). |
 | `kimai-check` | Read only: shows which people match a Kimai user and what the Kimai endpoints answer. |
 | `sync-instructors` | Fetches names and profile pictures of the team from Slack (needs `SLACK_BOT_TOKEN` with `users:read`). The pictures appear next to names in the team part. `--pictures-only` keeps the names as kept on the Personen page. |
-| `export-baseline --harmonised CSV --slack-export CSV --out FILE` | Writes the reviewed legacy data into one baseline CSV and prints its sha256. |
-| `load-baseline CSV --version NAME [--sha256 HASH]` | Loads the baseline once and freezes it. |
-| `load-legacy [--harmonised CSV …] [--slack-export CSV …]` | Replaces all legacy rows with the given CSV files (only entries after the baseline). |
-| `transfer-slack (--archive DIR \| --from-archive FOLDER) [--dry-run]` | The one-time transfer from the Slack Lists into Termine, see below. |
-| `archive-slack --until DATE --out DIR` | Saves the Slack List as raw JSON and writes the items up to a date as CSV. |
-| `delete-slack --csv FILE` | Deletes exactly the items of an `archive-slack` CSV from the Slack List and logs each one (needs `lists:write`). |
+| `load-baseline CSV --version NAME [--sha256 HASH]` | Loads the baseline once into an empty database and freezes it. |
 
-The commands from `export-baseline` down only serve the move of the old data into the platform; they will be removed once the team works in the platform.
+The one-time tools that moved the old data into the platform (reading the old spreadsheets and the Slack Lists, writing the baseline file, the transfer into Termine, archiving and deleting List items) were removed once the team worked in the platform (WM-161).
 
-## Loading the old data
+## The baseline
 
-Legacy baseline: all reviewed data up to a cut-off date in one CSV file, loaded once and then frozen. Later legacy loads may only add entries dated after it.
+The baseline holds all reviewed historical data up to a cut-off date in one CSV file (the columns of [`tests/fixtures/baseline.csv`](tests/fixtures/baseline.csv), the synthetic baseline of the tests and the ZAP scan). It is loaded once into an empty database and then frozen; a second load is refused. Put the file in `LEGACY_DATA_DIR` (mounted at `/legacy`; by default `tests/fixtures/`):
 
 ```sh
-metrics export-baseline --harmonised … --slack-export … --out baseline.csv   # prints the sha256
 docker compose exec app metrics load-baseline /legacy/baseline.csv --version 2026-09-30 --sha256 <sha256>
-```
-
-Legacy CSV files from `LEGACY_DATA_DIR` (mounted at `/legacy`; by default `tests/fixtures/`, so these commands load the synthetic test data):
-
-```sh
-docker compose exec app metrics load-legacy \
-  --harmonised /legacy/harmonised.csv \
-  --slack-export /legacy/slack_export.csv
-```
-
-Switch from Slack: `metrics transfer-slack` takes every item of the Slack List and, if configured, of a project's own List (`SLACK_PROJECT_LIST_ID`, `[slack.project_list]`) dated after the baseline and creates a Termin for it: open items in their stage, held items as Durchgeführt, to be finally confirmed in the app. It first saves both Lists (raw JSON and a CSV of every column) in a new folder, and can run again from that folder without Slack. Slack is only read (`lists:read`); no item is changed or deleted. Names are stored as recorded; places, contexts, formats and people that are not list entries yet are added as proposed entries for an admin to confirm. Items already transferred are skipped, so a second run adds nothing.
-
-```sh
-docker compose run --rm -u "$(id -u)" -v "$PWD/slack_archive:/archive" app metrics transfer-slack --archive /archive --dry-run
-docker compose run --rm -u "$(id -u)" -v "$PWD/slack_archive:/archive" app metrics transfer-slack --from-archive /archive/slack-listen_<time>
 ```
 
 ## Data model
 
-One schema for planning, tracking and analysis (`src/metrics/db.py`, migrations in `migrations/`): list entries (places, contexts, formats, people, equipment, each `vorgeschlagen` or `bestätigt`), contact persons at places, courses and their Termine with stage, team, equipment, participants and home municipalities, plus history (Verlauf), proposals and corrections, hints and hint decisions, calendar answers, Slack messages, job runs, login sessions and import runs. Every imported row becomes a course with one Termin that keeps its source and original key; held rows are in stage Abgeschlossen. The reference data of the instance (`seeds/locations.csv`, `seeds/school_types.csv`, `[[projects]]`, `teacher_contexts`, `seeds/instructors.csv`) is added as confirmed list entries when the baseline or legacy data is loaded, and recorded names become confirmed entries exactly as recorded.
+One schema for planning, tracking and analysis (`src/metrics/db.py`, migrations in `migrations/`): list entries (places, contexts, formats, people, equipment, each `vorgeschlagen` or `bestätigt`), contact persons at places, courses and their Termine with stage, team, equipment, participants and home municipalities, plus history (Verlauf), proposals and corrections, hints and hint decisions, calendar answers, Slack messages, job runs, login sessions and import runs. Every imported row becomes a course with one Termin that keeps its source and original key; held rows are in stage Abgeschlossen. The reference data of the instance (`seeds/locations.csv`, `seeds/school_types.csv`, `[[projects]]`, `teacher_contexts`, `seeds/instructors.csv`) is added as confirmed list entries when the baseline is loaded, and recorded names become confirmed entries exactly as recorded.
 
 ## Data rules
 
