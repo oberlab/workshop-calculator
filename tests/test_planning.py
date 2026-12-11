@@ -326,7 +326,10 @@ def test_same_day_alternatives_in_the_list_and_the_choice(world, monkeypatch):
     same, plain = t.alternatives
     html = client.get("/planung").text
     short = lambda d: f"{['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][d.weekday()]} {d:%d.%m.}"  # noqa: E731
-    assert html.count(f'<div class="alt-line muted small">oder {short(DAY)}</div>') == 1
+    # On narrower screens the Zeit column folds into Datum, each time under its date (WM-194).
+    stacked = '<span class="time-stacked">13:00–15:00</span>'
+    stacked = f'<div class="alt-line muted small">oder {short(DAY)}{stacked}</div>'
+    assert html.count(stacked) == 1
     assert html.count('<div class="alt-line muted small">13:00–15:00</div>') == 1
     assert html.count('<div class="alt-line muted small">09:00–11:00</div>') == 1  # the Termin's times
     assert f'<span class="alt-line">oder {short(DAY)} 13:00–15:00</span>' in html  # phones
